@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Estate administrator</title><meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}?v=2.3"></head>
+<body>
+<header class="top"><div><h1>Estate administrator</h1><p class="muted">Everything on the public website is edited here. Saved changes go live straight away.</p></div>
+<div class="acts"><a class="btn" href="/" target="_blank" rel="noopener">View website</a>
+<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Sign out</button></form></div></header>
+<main id="app" class="wrap"></main>
+<form id="backupForm" method="post" action="/admin/backup" hidden><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="application/json" id="boot">{{ boot|tojson }}</script>
+<script src="{{ url_for('static', filename='js/admin.js') }}?v=2.3" defer></script>
+</body></html>

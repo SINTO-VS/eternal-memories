@@ -1,0 +1,80 @@
+:root{--bg:#f5f0e7;--fg:#2a241d;--mut:#6f6354;--gold:#8f6f27;--card:#fffdf8;--line:#ddd2bd;--bad:#a8402b;--ok:#2f6b3e;box-sizing:border-box;padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#110f0c;--fg:#eee5d4;--mut:#a39682;--gold:#d3b068;--card:#18150f;--line:#2c261b;--bad:#e0836c;--ok:#8fcf9f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Malayalam",sans-serif}
+h1,h2,h3{margin:0;line-height:1.2}h1{font-size:26px}h3{font-size:17px}
+a{color:var(--gold)}.muted{color:var(--mut);margin:4px 0 0;font-size:14px}[hidden]{display:none!important}
+.top{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-start;padding:calc(16px + env(safe-area-inset-top,0px)) 16px 12px;max-width:760px;margin:0 auto}
+.acts{display:flex;gap:8px;align-items:center}.acts form{margin:0}
+.wrap{max-width:760px;margin:0 auto;padding:0 16px 80px}
+button,.btn,input,textarea,select{font:inherit}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border:1px solid var(--gold);border-radius:4px;background:transparent;color:var(--fg);cursor:pointer;text-decoration:none;touch-action:manipulation}
+button.p,.btn.p{background:var(--gold);color:var(--bg);border-color:var(--gold);font-weight:500}button:disabled{opacity:.5;cursor:default}button.bad{border-color:var(--bad);color:var(--bad)}
+button:focus-visible,.btn:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+input[type=text],input[type=password],textarea{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--fg)}
+textarea{min-height:96px;resize:vertical}
+label{display:block;margin:12px 0 4px;font-size:14px;color:var(--mut)}
+details.as{margin:12px 0;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+details.as>summary{display:flex;align-items:center;gap:10px;min-height:56px;padding:0 16px;cursor:pointer;list-style:none;font-size:19px;font-weight:500}
+details.as>summary::-webkit-details-marker{display:none}details.as>summary::after{content:"+";margin-left:auto;color:var(--gold);font-size:24px}details.as[open]>summary::after{content:"\2212"}
+.sb{padding:4px 16px 18px}.badge{font-size:12px;font-weight:500;padding:2px 8px;border-radius:99px;border:1px solid var(--bad);color:var(--bad)}
+.hint{font-size:13px;color:var(--mut);margin:6px 0 0}.warn{font-size:13px;color:var(--bad);margin:4px 0 0}
+.bi{display:grid;gap:8px}@media (min-width:600px){.bi.two{grid-template-columns:1fr 1fr}}
+.bi small{display:block;color:var(--mut);margin-bottom:2px}
+.row{border:1px solid var(--line);border-radius:6px;padding:12px;margin:10px 0;background:var(--bg)}
+.rh{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:6px}.rh .t{flex:1 1 140px;min-width:0;overflow-wrap:anywhere;font-weight:500}
+.ab{display:flex;flex-wrap:wrap;gap:6px}
+.pickrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.th{width:84px;height:84px;object-fit:cover;border:1px solid var(--line);border-radius:4px;background:var(--card)}
+.vidthumb{width:100%;max-width:320px;max-height:200px;background:#000}
+.note{padding:10px 12px;border:1px solid var(--gold);border-radius:4px;font-size:14px;margin:10px 0}.note.err{border-color:var(--bad);color:var(--bad)}
+.sticky{position:sticky;bottom:calc(8px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;padding-top:12px}
+#toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);max-width:90vw;padding:12px 18px;border-radius:6px;background:#1c1710;color:#f3ead9;border:1px solid var(--gold);opacity:0;pointer-events:none;transition:opacity .25s;z-index:50}
+#toast.on{opacity:1}#toast.err{border-color:var(--bad)}
+.str{border-top:1px solid var(--line);padding:10px 0}.str code{font-size:12px;color:var(--mut)}
+ul.log{list-style:none;margin:0;padding:0;font-size:13px;color:var(--mut)}ul.log li{padding:4px 0;border-bottom:1px solid var(--line)}
+.loginpg{display:grid;place-items:center;min-height:100vh;padding:20px}.box{width:min(380px,100%);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px}
+.box form{display:grid;gap:2px}.box .p{margin-top:16px}
+.vactions{margin:12px 0 20px}
+.vtop,.vwrap{max-width:1100px}
+.vbar{margin:8px 0 18px}
+.vscroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+/* --- Excel Style Table Design --- */
+.vtable th, .vtable td {
+    padding: 12px 16px; /* സ്പേസ് കൂട്ടി */
+    border-bottom: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    vertical-align: middle;
+}
+.vtable th:last-child, .vtable td:last-child { border-right: none; }
+.vtable th {
+    background: var(--card); /* തലക്കെട്ടിന് വേറിട്ട നിറം */
+    color: var(--gold);
+    font-weight: 600;
+    white-space: nowrap; /* തലക്കെട്ട് മുറിഞ്ഞു പോകാതിരിക്കാൻ */
+    position: sticky; top: 0; z-index: 10; /* താഴേക്ക് സ്ക്രോൾ ചെയ്യുമ്പോഴും ഹെഡിങ് കാണാൻ */
+}
+/* ഓരോ കോളത്തിനും കൃത്യമായ വീതി (Width) നൽകുന്നു */
+.vtable td:nth-child(1) { width: 50px; text-align: center; } /* നമ്പർ */
+.vtable td:nth-child(2) { min-width: 180px; } /* തീയതി */
+.vtable td:nth-child(3) { min-width: 120px; } /* Source */
+.vtable td:nth-child(4) { min-width: 130px; font-family: monospace; } /* IP */
+.vtable td:nth-child(5) { min-width: 160px; } /* Device */
+.vtable .vua {
+    font-size: 13px; color: var(--mut);
+    min-width: 300px; /* Technical details-ന് കൂടുതൽ സ്ഥലം */
+    word-break: break-word;
+    line-height: 1.4;
+}
+/* ടേബിളിന് ചുറ്റും ഒരു ബോർഡറും ഷാഡോയും */
+.vscroll {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+    max-height: 70vh; /* ലാപ്ടോപ്പിൽ ഫുൾ ഹൈറ്റ് എടുക്കാതിരിക്കാൻ */
+}
+/* വരികൾ തിരിച്ചറിയാൻ ഇളം നിറം (Zebra Striping) */
+.vtable tbody tr:nth-child(even) { background: rgba(0,0,0,0.02); }
+.vtable tbody tr:hover { background: rgba(0,0,0,0.04); }
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}

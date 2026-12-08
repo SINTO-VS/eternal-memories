@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{% if site.name %}In loving memory of {{ site.name }}{% else %}In loving memory{% endif %}</title>
+<meta name="description" content="{% if site.name %}In loving memory of {{ site.name }} — a place to remember, celebrate their life, and light a candle.{% else %}In loving memory — a place to remember, celebrate their life, and light a candle.{% endif %}">
+{% if not cfg.ALLOW_INDEXING %}<meta name="robots" content="noindex, nofollow">{% endif %}
+<meta name="theme-color" content="#0a0807">
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="{{ url_for('static', filename='fonts/cormorant-garamond-latin-400-normal.woff2') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/site.css') }}?v=4.0">
+</head>
+<body>
+<div class="langw"><div class="lang" role="group"{{ A('aria-label','language') }}><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="ml" aria-pressed="false">മലയാളം</button></div></div>
+
+<div id="pg">
+<header class="hero" id="top">
+ <svg class="cross h-anim" style="--hd:0ms" width="22" height="30" viewBox="0 0 22 30" aria-hidden="true"><path d="M9.5 0h3v9h9v3h-9v18h-3V12h-9V9h9z" fill="currentColor"/></svg>
+ {% set pm = M(site.portrait) %}
+ <div class="arch h-anim" style="--hd:90ms">{% if pm %}<img class="pi" src="{{ pm.url }}" width="{{ pm.width }}" height="{{ pm.height }}" alt="{{ site.name or 'Portrait' }}" fetchpriority="high" decoding="async">{% else %}<span>{{ T('portrait') }}</span>{% endif %}</div>
+ <p class="sub h-anim" style="--hd:180ms">{{ T('in_memory_of') }}</p>
+ <h1 class="h-anim" style="--hd:260ms">{% if site.name %}{{ site.name }}{% else %}{{ T('name_ph') }}{% endif %}</h1>
+ {% if site.born or site.died %}<div class="dates h-anim" style="--hd:340ms"><span>{{ site.born }}</span>{% if site.born and site.died %}<i></i>{% endif %}<span>{{ site.died }}</span></div>{% endif %}
+ {% if has(site.quote) %}<p class="quote h-anim" style="--hd:420ms">“{{ L(site.quote) }}”</p>{% endif %}
+ <a class="btn h-anim" style="--hd:500ms" href="#candle">{{ T('light_candle') }}</a>
+ {% if has(site.verse) %}<p class="verse h-anim" style="--hd:580ms">{{ L(site.verse) }}{% if has(site.verse_ref) %} <span class="ref">{{ L(site.verse_ref) }}</span>{% endif %}</p>{% endif %}
+</header>
+
+<main id="main-content">
+{% for k in v.sections %}
+{% if k == 'story' %}
+<section class="sec" id="story"><div class="in">
+ <h2 class="rv">{{ T('sec_story') }}</h2><div class="rule rv"></div>
+ {% if has(site.bio) %}<p class="bio rv">{{ L(site.bio) }}</p>{% endif %}
+ {% if v.chapters %}<div class="chaps">{% for c in v.chapters %}<details class="card rv"{% if loop.first and not has(site.bio) %} open{% endif %}><summary><h3>{{ L(c.title) }}</h3></summary><p>{{ L(c.text) }}</p></details>{% endfor %}</div>{% endif %}
+</div></section>
+{% elif k == 'family' %}
+<section class="sec" id="family"><div class="in">
+ <h2 class="rv">{{ T('sec_family') }}</h2><div class="rule rv"></div>
+ <div class="fam">{% for f in v.family %}{% set pm = M(f.photo) %}<div class="fm rv"><div class="a">{% if pm %}<img class="pi" src="{{ pm.thumb }}" width="{{ pm.width }}" height="{{ pm.height }}" alt="{{ f.name or 'Family member' }}" loading="lazy" decoding="async">{% else %}<span>{{ T('photo') }}</span>{% endif %}</div><h3>{{ L(f.role) }}</h3>{% if f.name %}<p>{{ f.name }}</p>{% endif %}</div>{% endfor %}</div>
+</div></section>
+{% elif k == 'candle' %}
+<section class="sanct" id="candle" data-max="{{ cfg.CANDLE_MAX }}" data-hours="{{ cfg.CANDLE_HOURS }}">
+ {% set bg = M(site.candle_bg) %}{% if bg %}<img class="cbg" src="{{ bg.url }}" width="{{ bg.width }}" height="{{ bg.height }}" alt="" loading="lazy" decoding="async">{% endif %}
+ <div class="in">
+  <h2 class="rv">{{ T('light_candle') }}</h2>
+  <p class="lead rv">{{ T('candle_lead') }}</p>
+  <p class="note rv">{{ T('candle_note', hours=cfg.CANDLE_HOURS, max=cfg.CANDLE_MAX) }}</p>
+  <canvas id="cv" role="img"{{ A('aria-label','light_candle') }}></canvas>
+  <div class="ctl rv">
+   <label for="nmIn" class="sr">{{ T('name_label') }}</label>
+   <input id="nmIn" maxlength="50" autocomplete="off"{{ A('placeholder','name_label') }}>
+   <p class="fine">{{ T('name_hint') }}</p>
+   <button class="btn" id="go" type="button">{{ T('btn_light') }}</button>
+  </div>
+  <p id="st" role="status" aria-live="polite"></p>
+  <div id="wall">{% for c in candle_list %}<div class="mc"><i class="mf"></i><b class="mb"></b><span class="mn">{% if c.name %}{{ c.name }}{% else %}{{ T('anonymous') }}{% endif %}</span></div>{% endfor %}</div>
+  <p id="cc"></p>
+ </div>
+</section>
+{% elif k == 'life' %}
+<section class="sec" id="life"><div class="in">
+ <h2 class="rv">{{ T('sec_life') }}</h2><div class="rule rv"></div>
+ <ol class="tl" id="tlList">{% for e in v.events %}{% set ev_idx = loop.index %}{% set pts = e.photos if e.photos is defined and e.photos else ([e.photo] if e.photo else []) %}<li class="rv">{% if e.year %}<div class="y">{{ e.year }}</div>{% endif %}<h3>{{ L(e.title) }}</h3>{% if has(e.text) %}<p>{{ L(e.text) }}</p>{% endif %}{% if pts|length > 1 %}<div class="cstack" data-stack><div class="cstack-deck">{% for pid in pts %}{% set pm = M(pid) %}{% if pm %}<button type="button" class="cstack-card" data-lb="stack-{{ ev_idx }}" data-full="{{ pm.url }}" data-cap-en="{{ e.title.en or e.title.ml }}" data-cap-ml="{{ e.title.ml or e.title.en }}" aria-label="{{ (e.title.en or e.title.ml or 'Certificate') ~ ' ' ~ loop.index }}"><img src="{{ pm.thumb }}" width="{{ pm.width }}" height="{{ pm.height }}" alt="{{ e.title.en or e.title.ml or 'Certificate' }}" loading="lazy" decoding="async"></button>{% endif %}{% endfor %}</div><div class="cstack-bar"><button type="button" class="cs-btn" data-cs-prev{{ A('aria-label','prev') }}>&lsaquo;</button><span class="cs-cnt" data-cs-cnt>1 / {{ pts|length }}</span><button type="button" class="cs-btn" data-cs-next{{ A('aria-label','next') }}>&rsaquo;</button></div></div>{% elif pts|length == 1 %}{% set pm = M(pts[0]) %}{% if pm %}<button type="button" class="timg-btn" data-lb="single" data-full="{{ pm.url }}" data-cap-en="{{ e.title.en or e.title.ml }}" data-cap-ml="{{ e.title.ml or e.title.en }}" aria-label="{{ e.title.en or e.title.ml or 'Photograph' }}"><img class="ti" src="{{ pm.thumb }}" width="{{ pm.width }}" height="{{ pm.height }}" alt="{{ e.title.en or e.title.ml or 'Photograph' }}" loading="lazy" decoding="async"></button>{% endif %}{% endif %}</li>{% endfor %}</ol>
+</div></section>
+{% elif k == 'gallery' %}
+<section class="sec" id="gallery"><div class="in wide">
+ <h2 class="rv">{{ T('sec_gallery') }}</h2><div class="rule rv"></div>
+ {% if v.gallery %}<div class="gal">{% for x in v.gallery %}{% set pm = M(x.media) %}<figure class="gf rv"><button type="button" class="gb" data-lb="gallery" data-full="{{ pm.url }}" data-cap-en="{{ x.caption.en or x.caption.ml }}" data-cap-ml="{{ x.caption.ml or x.caption.en }}" aria-label="{{ x.caption.en or x.caption.ml or 'Photograph ' ~ loop.index }}"><img src="{{ pm.thumb }}" width="{{ pm.width }}" height="{{ pm.height }}" alt="{{ x.caption.en or x.caption.ml or 'Photograph' }}" loading="lazy" decoding="async"></button>{% if has(x.caption) %}<figcaption>{{ L(x.caption) }}</figcaption>{% endif %}</figure>{% endfor %}</div>{% endif %}
+ {% if v.video %}<figure class="vid rv"><video controls preload="none" playsinline src="{{ v.video.url }}"></video>{% if has(site.video.caption) %}<figcaption>{{ L(site.video.caption) }}</figcaption>{% endif %}</figure>{% endif %}
+</div></section>
+{% elif k == 'visit' %}
+{% set vs = site.visit %}
+<section class="sec" id="visit"><div class="in">
+ <h2 class="rv">{{ T('sec_visit') }}</h2><div class="rule rv"></div>
+ <div class="chaps">
+  {% if vs.rest_name or vs.rest_addr %}<div class="card static rv"><h3>{{ T('resting_place') }}</h3>{% if vs.rest_name %}<p>{{ vs.rest_name }}</p>{% endif %}{% if vs.rest_addr %}<p>{{ vs.rest_addr }}</p>{% endif %}{% if v.maps_url %}<a class="btn sm" href="{{ v.maps_url }}" target="_blank" rel="noopener noreferrer">{{ T('open_maps') }}</a>{% endif %}</div>{% endif %}
+  {% if vs.service_date or vs.service_time or vs.service_place %}<div class="card static rv"><h3>{{ T('memorial_service') }}</h3>{% for x in [vs.service_date, vs.service_time, vs.service_place] if x %}<p>{{ x }}</p>{% endfor %}</div>{% endif %}
+  {% if has(vs.anniv) %}<div class="card static rv"><h3>{{ T('anniversary') }}</h3><p>{{ L(vs.anniv) }}</p></div>{% endif %}
+ </div>
+</div></section>
+{% endif %}
+{% endfor %}
+</main>
+
+<footer id="foot">
+ <h2 class="rv">{{ T('footer_title') }}</h2>
+ {% if site.name %}<p class="sf rv">{{ T('family_of', name=site.name) }}</p>{% endif %}
+ {% if v.email %}<a class="btn rv" id="contact" href="mailto:{{ v.email }}">{{ T('contact_btn') }}</a><p class="fine">{{ T('contact_note') }}</p>{% endif %}
+ <p class="fine">{{ T('privacy_line') }}</p>
+ <p class="fine">{{ T('ownership') }}</p>
+ <p class="fine">&copy; {{ year() }} {{ T('rights') }}</p>
+ <p class="fine"><a class="adminl" href="/admin/">{{ T('admin_link') }}</a></p>
+</footer>
+</div>
+
+<nav class="dock show" id="dock"{{ A('aria-label','menu') }}>
+ <div class="dock-inner" id="dockInner">
+  <span class="dock-pill" id="dockPill" aria-hidden="true"></span>
+  {% for k in v.sections %}
+   {% if k == 'story' %}
+   <a href="#story" class="dock-item" data-sec="story">
+    <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+    <span class="dock-lbl"><span data-l="en">Story</span><span data-l="ml">കഥ</span></span>
+   </a>
+   {% elif k == 'family' %}
+   <a href="#family" class="dock-item" data-sec="family">
+    <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    <span class="dock-lbl"><span data-l="en">Family</span><span data-l="ml">കുടുംബം</span></span>
+   </a>
+   {% elif k == 'candle' %}
+   <a href="#candle" class="dock-item" data-sec="candle">
+    <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1.8 2.2 2.8 4 2.8 5.6a2.8 2.8 0 1 1-5.6 0C9.2 6 10.2 4.2 12 2z"/><rect x="9" y="11" width="6" height="11" rx="1"/></svg>
+    <span class="dock-lbl">{{ T('dock_candle') }}</span>
+   </a>
+   {% elif k == 'life' %}
+   <a href="#life" class="dock-item" data-sec="life">
+    <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+    <span class="dock-lbl">{{ T('dock_life') }}</span>
+   </a>
+   {% elif k == 'gallery' %}
+   <a href="#gallery" class="dock-item" data-sec="gallery">
+    <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+    <span class="dock-lbl">{{ T('dock_photos') }}</span>
+   </a>
+   {% elif k == 'visit' %}
+   <a href="#visit" class="dock-item" data-sec="visit">
+    <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+    <span class="dock-lbl"><span data-l="en">Visit</span><span data-l="ml">സന്ദർശനം</span></span>
+   </a>
+   {% endif %}
+  {% endfor %}
+  {% if v.email %}
+  <a href="#foot" class="dock-item" data-sec="foot">
+   <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+   <span class="dock-lbl">{{ T('dock_contact') }}</span>
+  </a>
+  {% endif %}
+ </div>
+</nav>
+
+<div class="lb" id="lb" role="dialog" aria-modal="true" hidden>
+ <div class="lbs" id="lbs"></div><p class="lbcap" id="lbcap"></p>
+ <button class="lbx" id="lbx" type="button"{{ A('aria-label','close') }}>&times;</button>
+ <button class="lbn lbp" id="lbp" type="button"{{ A('aria-label','prev') }}>&lsaquo;</button>
+ <button class="lbn lbf" id="lbf" type="button"{{ A('aria-label','next') }}>&rsaquo;</button>
+ <p class="lbc" id="lbc" aria-live="polite"></p>
+</div>
+<script type="application/json" id="i18n">{{ js_strings|tojson }}</script>
+<script src="{{ url_for('static', filename='js/site.js') }}?v=4.0" defer></script>
+<script src="{{ url_for('static', filename='js/candle.js') }}?v=4.0" defer></script>
+</body>
+</html>
