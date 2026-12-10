@@ -1516,3 +1516,41 @@ html[lang="ml"] #st {
         height: 190px;
     }
 }
+
+/* CSP-safe hero animation delays */
+.hd-0 { --hd: 0ms; }
+.hd-1 { --hd: 90ms; }
+.hd-2 { --hd: 180ms; }
+.hd-3 { --hd: 260ms; }
+.hd-4 { --hd: 340ms; }
+.hd-5 { --hd: 420ms; }
+.hd-6 { --hd: 500ms; }
+.hd-7 { --hd: 580ms; }
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+    .h-anim {
+        opacity: 1;
+        animation: none;
+    }
+    .rv {
+        opacity: 1;
+        transform: none;
+        transition: none;
+    }
+    .mf {
+        animation: none;
+    }
+    .dock-pill,
+    .dock-item,
+    .dock-ico,
+    .cstack-card,
+    .btn,
+    .cs-btn,
+    .gb,
+    .timg-btn {
+        transition: none;
+    }
+}

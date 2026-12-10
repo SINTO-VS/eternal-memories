@@ -309,3 +309,54 @@ def test_totp_required_at_login(tmp_path):
     c = make_app(tmp_path, ADMIN_TOTP_SECRET=secret).test_client()
     assert login(c).status_code == 401                      # password alone is not enough
     assert "authenticator" in c.get("/admin/login").get_data(as_text=True)
+
+def test_invalid_app_env_is_rejected():
+    with pytest.raises(ConfigError):
+        load_config({"APP_ENV": "prod", "SECRET_KEY": "k" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
+    ok = load_config({"APP_ENV": "production", "COOKIE_SECURE": "0", "SECRET_KEY": "k" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
+    assert ok["SECURE_COOKIES"] is True
+
+
+def test_public_page_has_no_inline_styles(client):
+    html = client.get("/").get_data(as_text=True)
+    assert "style=" not in html
+
+
+def test_expired_candle_names_are_deleted_on_read(client, app):
+    r = client.post("/api/candles", json={"name": "OldGuest"}, headers={"Origin": "http://localhost"})
+    assert r.status_code == 201
+    con = sqlite3.connect(app.config["DATABASE_PATH"])
+    con.execute("UPDATE candles SET expires_at='2000-01-01T00:00:00Z'")
+    con.commit()
+    con.close()
+    assert client.get("/api/candles").get_json()["candles"] == []
+    con = sqlite3.connect(app.config["DATABASE_PATH"])
+    assert con.execute("SELECT COUNT(*) FROM candles").fetchone()[0] == 0
+    con.close()
+
+
+def test_visitor_log_ignores_spoofed_headers_and_escapes_xss(client, app):
+    r = client.get("/?source=qr", headers={
+        "X-Forwarded-For": "1.2.3.4",
+        "X-Real-IP": "5.6.7.8",
+        "User-Agent": "Mozilla/5.0 <script>alert(1)</script>",
+    })
+    assert r.status_code == 200
+    con = sqlite3.connect(app.config["DATABASE_PATH"])
+    row = con.execute("SELECT ip_address, user_agent, source FROM visitor_logs ORDER BY id DESC LIMIT 1").fetchone()
+    con.close()
+    assert row is not None
+    assert row[0] not in ("1.2.3.4", "5.6.7.8")
+    assert row[2] == "QR Scan"
+    login(client)
+    page = client.get("/admin/visitors").get_data(as_text=True)
+    assert "<script>alert(1)" not in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+
+
+def test_decompression_bomb_warning_is_rejected(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+    # 35x35 = 1225 pixels triggers Pillow's DecompressionBombWarning (between 1x and 2x limit)
+    r = upload(client, png(35, 35), "bomb.png")
+    assert r.status_code == 400  

@@ -118,20 +118,27 @@ def backup():
     audit("downloaded backup")
     db().commit()
     snap = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    snap_path = snap.name
     snap.close()
-    src, dst = sqlite3.connect(cfg["DATABASE_PATH"]), sqlite3.connect(snap.name)
-    src.backup(dst)
-    src.close()
-    dst.execute("DELETE FROM admin_sessions")  # never export login sessions
-    dst.commit()
-    dst.close()
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(snap.name, "memorial.db")
-        for p in sorted(Path(cfg["UPLOAD_DIR"]).glob("*")):
-            if p.is_file() and not p.name.endswith(".part"):
-                z.write(p, "uploads/" + p.name)
-    os.unlink(snap.name)
+    try:
+        src = sqlite3.connect(cfg["DATABASE_PATH"])
+        dst = sqlite3.connect(snap_path)
+        try:
+            src.backup(dst)
+            dst.execute("DELETE FROM admin_sessions")  # never export login sessions
+            dst.commit()
+        finally:
+            dst.close()
+            src.close()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(snap_path, "memorial.db")
+            for p in sorted(Path(cfg["UPLOAD_DIR"]).glob("*")):
+                if p.is_file() and not p.name.endswith(".part"):
+                    z.write(p, "uploads/" + p.name)
+    finally:
+        if os.path.exists(snap_path):
+            os.unlink(snap_path)
     out.seek(0)
     return send_file(out, mimetype="application/zip", as_attachment=True, download_name=f"memorial-backup-{date.today().isoformat()}.zip")
 
@@ -187,15 +194,6 @@ def parse_ua(ua_str):
 @admin_required
 def visitors():
     con = db()
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS visitor_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp TEXT,
-            ip_address TEXT,
-            user_agent TEXT,
-            source TEXT
-        )
-    """)
     flt = request.args.get("filter", "all").lower()
     rows = con.execute("SELECT id, timestamp, ip_address, user_agent, source FROM visitor_logs ORDER BY id DESC LIMIT 1000").fetchall()
 

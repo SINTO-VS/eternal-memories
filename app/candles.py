@@ -16,8 +16,21 @@ def _iso(dt):
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def cleanup(con, now=None):
+    """Retire expired candles and delete inactive names one day after expiry."""
+    now = now or datetime.now(timezone.utc)
+    iso = _iso(now)
+    cutoff = _iso(now - timedelta(days=1))
+    try:
+        con.execute("UPDATE candles SET active=0 WHERE active=1 AND expires_at<=?", (iso,))
+        con.execute("DELETE FROM candles WHERE active=0 AND expires_at<=?", (cutoff,))
+    except sqlite3.OperationalError:
+        pass
+
+
 def active(con):
     now = datetime.now(timezone.utc)
+    cleanup(con, now)
     now_s = _iso(now)
     if has_app_context():
         hours = max(1, int(current_app.config.get("CANDLE_HOURS", 72)))
@@ -42,7 +55,7 @@ def light(con, name, cap, hours, retries=4):
             extra = n - cap + 1
             if extra > 0:  # wall is full: retire the oldest candles first
                 con.execute("UPDATE candles SET active=0 WHERE id IN (SELECT id FROM candles WHERE active=1 ORDER BY created_at ASC,id ASC LIMIT ?)", (extra,))
-            con.execute("DELETE FROM candles WHERE active=0 AND created_at<?", (_iso(now - timedelta(days=1)),))  # privacy: drop old names
+            con.execute("DELETE FROM candles WHERE active=0 AND expires_at<=?", (_iso(now - timedelta(days=1)),))  # privacy: drop old names
             cur = con.execute("INSERT INTO candles(name,created_at,expires_at,active) VALUES(?,?,?,1)", (name, iso, _iso(now + timedelta(hours=hours))))
             con.execute("COMMIT")
             return cur.lastrowid

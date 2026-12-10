@@ -9,22 +9,22 @@
 <meta name="theme-color" content="#0a0807">
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="{{ url_for('static', filename='fonts/cormorant-garamond-latin-400-normal.woff2') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/site.css') }}?v=4.0">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/site.css') }}?v=4.1">
 </head>
 <body>
 <div class="langw"><div class="lang" role="group"{{ A('aria-label','language') }}><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="ml" aria-pressed="false">മലയാളം</button></div></div>
 
 <div id="pg">
 <header class="hero" id="top">
- <svg class="cross h-anim" style="--hd:0ms" width="22" height="30" viewBox="0 0 22 30" aria-hidden="true"><path d="M9.5 0h3v9h9v3h-9v18h-3V12h-9V9h9z" fill="currentColor"/></svg>
+ <svg class="cross h-anim hd-0" width="22" height="30" viewBox="0 0 22 30" aria-hidden="true"><path d="M9.5 0h3v9h9v3h-9v18h-3V12h-9V9h9z" fill="currentColor"/></svg>
  {% set pm = M(site.portrait) %}
- <div class="arch h-anim" style="--hd:90ms">{% if pm %}<img class="pi" src="{{ pm.url }}" width="{{ pm.width }}" height="{{ pm.height }}" alt="{{ site.name or 'Portrait' }}" fetchpriority="high" decoding="async">{% else %}<span>{{ T('portrait') }}</span>{% endif %}</div>
- <p class="sub h-anim" style="--hd:180ms">{{ T('in_memory_of') }}</p>
- <h1 class="h-anim" style="--hd:260ms">{% if site.name %}{{ site.name }}{% else %}{{ T('name_ph') }}{% endif %}</h1>
- {% if site.born or site.died %}<div class="dates h-anim" style="--hd:340ms"><span>{{ site.born }}</span>{% if site.born and site.died %}<i></i>{% endif %}<span>{{ site.died }}</span></div>{% endif %}
- {% if has(site.quote) %}<p class="quote h-anim" style="--hd:420ms">“{{ L(site.quote) }}”</p>{% endif %}
- <a class="btn h-anim" style="--hd:500ms" href="#candle">{{ T('light_candle') }}</a>
- {% if has(site.verse) %}<p class="verse h-anim" style="--hd:580ms">{{ L(site.verse) }}{% if has(site.verse_ref) %} <span class="ref">{{ L(site.verse_ref) }}</span>{% endif %}</p>{% endif %}
+ <div class="arch h-anim hd-1">{% if pm %}<img class="pi" src="{{ pm.url }}" width="{{ pm.width }}" height="{{ pm.height }}" alt="{{ site.name or 'Portrait' }}" fetchpriority="high" decoding="async">{% else %}<span>{{ T('portrait') }}</span>{% endif %}</div>
+ <p class="sub h-anim hd-2">{{ T('in_memory_of') }}</p>
+ <h1 class="h-anim hd-3">{% if site.name %}{{ site.name }}{% else %}{{ T('name_ph') }}{% endif %}</h1>
+ {% if site.born or site.died %}<div class="dates h-anim hd-4"><span>{{ site.born }}</span>{% if site.born and site.died %}<i></i>{% endif %}<span>{{ site.died }}</span></div>{% endif %}
+ {% if has(site.quote) %}<p class="quote h-anim hd-5">“{{ L(site.quote) }}”</p>{% endif %}
+ <a class="btn h-anim hd-6" href="#candle">{{ T('light_candle') }}</a>
+ {% if has(site.verse) %}<p class="verse h-anim hd-7">{{ L(site.verse) }}{% if has(site.verse_ref) %} <span class="ref">{{ L(site.verse_ref) }}</span>{% endif %}</p>{% endif %}
 </header>
 
 <main id="main-content">

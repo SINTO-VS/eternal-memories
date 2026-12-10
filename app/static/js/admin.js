@@ -86,7 +86,7 @@
       obj.photos.forEach((pid, idx) => {
         const m = M[pid];
         if (!m) return;
-        const item = h("div", { style: "display:inline-flex;flex-direction:column;align-items:center;gap:4px;margin-right:8px;margin-bottom:8px;" },
+        const item = h("div", { class: "multi-item" },
           h("img", { class: "th", src: m.thumb || m.url, alt: "" }),
           h("div", { class: "ab" },
             idx > 0 ? h("button", { type: "button", text: "←", onclick: () => { [obj.photos[idx - 1], obj.photos[idx]] = [obj.photos[idx], obj.photos[idx - 1]]; dirty(sec); draw(); } }) : null,

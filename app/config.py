@@ -5,6 +5,7 @@ from pathlib import Path
 from werkzeug.security import generate_password_hash
 
 BASE = Path(__file__).resolve().parent.parent
+ALLOWED_ENVS = {"development", "production", "testing"}
 WEAK = {"", "change-me", "changeme", "password", "admin", "admin123", "replace-me", "replace-with-a-long-random-string"}
 
 
@@ -32,6 +33,8 @@ def load_config(overrides=None):
     get = lambda k, d="": env.get(k, d)
     geti = lambda k, d: int(get(k, str(d)))
     mode = get("APP_ENV", "production").lower()
+    if mode not in ALLOWED_ENVS:
+        raise ConfigError(f"Invalid APP_ENV '{mode}'. Use development, production, or testing.")
     prod = mode == "production"
     secret, user, pw, pwh = get("SECRET_KEY"), get("ADMIN_USERNAME"), get("ADMIN_PASSWORD"), get("ADMIN_PASSWORD_HASH")
     problems = []
@@ -69,7 +72,7 @@ def load_config(overrides=None):
         "SESSION_IDLE_SEC": geti("SESSION_MINUTES", 30) * 60,
         "SESSION_ABS_SEC": 12 * 3600,
         "TRUSTED_PROXIES": geti("TRUSTED_PROXIES", 0),
-        "SECURE_COOKIES": get("COOKIE_SECURE", "1" if prod else "0") not in ("0", "false", "False", ""),
+        "SECURE_COOKIES": True if prod else (get("COOKIE_SECURE", "0") not in ("0", "false", "False", "")),
         "ALLOW_INDEXING": get("ALLOW_INDEXING", "0") in ("1", "true", "True"),
         "TESTING": mode == "testing",
     }

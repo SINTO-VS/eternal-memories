@@ -24,6 +24,8 @@ def save_image(stream, con, upload_dir, max_bytes):
         with Image.open(io.BytesIO(data)) as im:
             if im.format not in OK_FORMATS:
                 raise ValueError("Only JPEG, PNG or WebP images are accepted.")
+            if Image.MAX_IMAGE_PIXELS and (im.width * im.height) > Image.MAX_IMAGE_PIXELS:
+                raise ValueError("That image has too many pixels.")
             im.load()
             im = ImageOps.exif_transpose(im)
             alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
@@ -31,7 +33,7 @@ def save_image(stream, con, upload_dir, max_bytes):
             clean = Image.frombytes(im.mode, im.size, im.tobytes())  # a fresh image: no EXIF, GPS or profiles survive
     except ValueError:
         raise
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError):
+    except (UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError):
         raise ValueError("That file is not a valid image.")
     large, small = clean.copy(), clean.copy()
     large.thumbnail((2400, 2400), _LANCZOS)

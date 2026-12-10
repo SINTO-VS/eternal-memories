@@ -41,7 +41,7 @@ STRINGS = {
     "footer_title": ("Forever in our hearts", "എന്നും ഞങ്ങളുടെ ഹൃദയത്തിൽ"), "family_of": ("The family of {name}", "{name} കുടുംബം"),
     "contact_btn": ("Contact us", "ഞങ്ങളെ ബന്ധപ്പെടുക"),
     "contact_note": ("This opens your email app. It is an ordinary email, not private messaging.", "ഇത് നിങ്ങളുടെ ഇമെയിൽ ആപ്പ് തുറക്കും. ഇത് സാധാരണ ഇമെയിലാണ്, സ്വകാര്യ സന്ദേശമല്ല."),
-    "privacy_line": ("No analytics, no advertising and no third-party scripts. Your language choice is remembered on your device.", "അനലിറ്റിക്സോ പരസ്യങ്ങളോ മൂന്നാം കക്ഷി സ്ക്രിപ്റ്റുകളോ ഇല്ല. നിങ്ങൾ തിരഞ്ഞെടുത്ത ഭാഷ നിങ്ങളുടെ ഉപകരണത്തിൽ ഓർമ്മിച്ചുവയ്ക്കുന്നു."),
+    "privacy_line": ("No advertising, no visitor cookies and no third-party tracking scripts. Basic visit logs are kept privately for the family administrator; your language choice is saved on your device.", "പരസ്യങ്ങളോ വിസിറ്റർ കുക്കികളോ മൂന്നാം കക്ഷി ട്രാക്കിംഗ് സ്ക്രിപ്റ്റുകളോ ഇല്ല. കുടുംബ അഡ്മിനിസ്ട്രേറ്ററുടെ ആവശ്യത്തിനായി അടിസ്ഥാന സന്ദർശന വിവരങ്ങൾ സ്വകാര്യമായി സൂക്ഷിക്കുന്നു; നിങ്ങളുടെ ഭാഷാ തിരഞ്ഞെടുപ്പ് നിങ്ങളുടെ ഉപകരണത്തിൽ സേവ് ചെയ്യുന്നു."),
     "ownership": ("Photographs and words on this page belong to the family.", "ഈ പേജിലെ ചിത്രങ്ങളും വാക്കുകളും കുടുംബത്തിന്റേതാണ്."),
     "rights": ("All rights reserved.", "എല്ലാ അവകാശങ്ങളും നിക്ഷിപ്തം."), "admin_link": ("Admin", "അഡ്മിൻ"),
 }

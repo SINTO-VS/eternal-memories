@@ -8,6 +8,7 @@ from .media import NAME_RE
 
 bp = Blueprint("public", __name__)
 _warned = [False]
+_visit_counter = [0]
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -25,45 +26,32 @@ def log_visit():
     try:
         ua = (request.headers.get("User-Agent") or "").strip()
         ua_low = ua.lower()
-        # ഓട്ടോമാറ്റിക് ബോട്ടുകളെ ഒഴിവാക്കുന്നു (ഡാറ്റാബേസ് ഫുൾ ആകാതിരിക്കാൻ)
         if any(b in ua_low for b in ("bot", "spider", "crawler", "headless", "python-requests", "curl", "uptime")):
             return
 
         raw_src = (request.args.get("source") or request.args.get("s") or "").strip().lower()
         source = "QR Scan" if raw_src == "qr" else "Direct Link"
 
-        ip = request.headers.get("X-Real-IP") or request.headers.get("X-Forwarded-For") or request.remote_addr or ""
-        if "," in ip:
-            ip = ip.split(",")[0].strip()
+        # Trust only request.remote_addr (normalized by ProxyFix when TRUSTED_PROXIES > 0)
+        ip = (request.remote_addr or "")[:64]
 
         lang = (request.headers.get("Accept-Language") or "").split(",")[0].strip()[:20]
         ref = (request.headers.get("Referer") or "").strip()[:100]
         full_ua = ua[:300] + (f" | Lang: {lang}" if lang else "") + (f" | Ref: {ref}" if ref else "")
-
         now_ist = datetime.now(IST).strftime("%d %b %Y, %I:%M:%S %p")
 
         con = db()
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS visitor_logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp TEXT,
-                ip_address TEXT,
-                user_agent TEXT,
-                source TEXT
-            )
-        """)
         con.execute(
             "INSERT INTO visitor_logs (timestamp, ip_address, user_agent, source) VALUES (?, ?, ?, ?)",
-            (now_ist, ip, full_ua, source)
+            (now_ist, ip, full_ua, source),
         )
-        # സുരക്ഷയ്ക്കായി ഏറ്റവും പുതിയ 50,000 ലോഗുകൾ മാത്രം നിലനിർത്തുന്നു (~10 MB max)
-        con.execute("""
-            DELETE FROM visitor_logs
-            WHERE id NOT IN (SELECT id FROM visitor_logs ORDER BY id DESC LIMIT 50000)
-        """)
-        con.commit()
+        _visit_counter[0] += 1
+        if _visit_counter[0] % 100 == 0:
+            con.execute(
+                "DELETE FROM visitor_logs WHERE id NOT IN (SELECT id FROM visitor_logs ORDER BY id DESC LIMIT 50000)"
+            )
     except Exception:
-        pass
+        current_app.logger.exception("Visitor logging failed")
 
 
 @bp.get("/")
