@@ -1,130 +1,144 @@
 # Eternal Memories
 
-A quiet, mobile-first memorial website with a shared candle wall, a life timeline, photographs and video,
-and an administrator page where **every text, photo, video, label and section is edited without touching code**.
-English and Malayalam are built in, with a visible EN / മലയാളം switch.
+A mobile-first digital memorial website with a shared server-backed candle wall, a life timeline with stacked photo/certificate decks, a masonry photo gallery, video support, and an administrator dashboard where every text, photo, video, label, and section can be edited without touching code. Built with native English and Malayalam support via a visible `EN / മലയാളം` switch.
 
-Stack: Python 3 + Flask, SQLite, plain HTML/CSS/JavaScript. No external services, no analytics, no CDN. Fonts are bundled.
+**Stack:** Python 3, Flask, SQLite, plain HTML/CSS/JavaScript. No advertising, no visitor cookies, and no external CDN or third-party scripts (all fonts are bundled locally).
 
-## 1. Run it on your own computer (5 minutes)
+## 1. Local setup
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+# Linux / macOS:
+source .venv/bin/activate
+# Windows (PowerShell):
+.\.venv\Scripts\Activate.ps1
+# Windows (CMD):
+.venv\Scripts\activate
+
 pip install -r requirements.txt
-cp .env.example .env               # Windows: copy .env.example .env
+# Copy environment template:
+cp .env.example .env          # Windows CMD: copy .env.example .env
 ```
 
-Open `.env` and fill in at least:
+Open `.env` and configure at least:
 
-| Setting | What to put |
-|---|---|
-| `APP_ENV` | `development` on your computer, `production` on the live server |
-| `SECRET_KEY` | run `python -c "import secrets; print(secrets.token_hex(32))"` and paste the result |
-| `ADMIN_USERNAME` | your login name |
-| `ADMIN_PASSWORD` | your password, **at least 12 characters** |
+| Setting | Value |
+| :--- | :--- |
+| `APP_ENV` | `development` locally, `production` on a live server (only `development`, `production`, and `testing` are accepted) |
+| `SECRET_KEY` | Output of `python -c "import secrets; print(secrets.token_hex(32))"` (minimum 32 characters in production) |
+| `ADMIN_USERNAME` | Administrator login username (minimum 3 characters) |
+| `ADMIN_PASSWORD` | Administrator password (minimum 12 characters, or use `ADMIN_PASSWORD_HASH`) |
 
-Then start it:
+Start the application:
 
 ```bash
 python run.py
 ```
 
-Open http://127.0.0.1:5000 for the website and http://127.0.0.1:5000/admin/ for the administrator page.
+Open `http://127.0.0.1:5000` for the public memorial page and `http://127.0.0.1:5000/admin/` for the administrator dashboard.
 
-In `production` mode the app **refuses to start** if the secret key is short, the username is missing or the password is weak or still a placeholder.
-To change the username or password later, edit `.env` and restart. The `.env` file is the only place they live.
+All SQLite tables (including `settings`, `media`, `candles`, `admin_sessions`, `audit`, and `visitor_logs`) are created automatically by `create_app()` via `app/db.py` on startup—no separate database setup script is required.
 
-## 2. The administrator page (`/admin/`)
+In `production` mode, the application fails closed and refuses to start if `APP_ENV` is invalid, `SECRET_KEY` is weak or short, `ADMIN_USERNAME` is missing, or the password is weak. Secure cookies are always enforced in `production`.
 
-Sign in with the username and password from `.env`. On a phone it works as a list of folding sections; each has its own **Save** button and saved changes are live immediately.
+## 2. Administrator dashboard (`/admin/`)
 
-| Section | What you control |
-|---|---|
-| Memorial details | name, born / passed, quote, Bible verse and reference (English + Malayalam), portrait |
-| Biography and chapters | main biography, tap-to-open chapters (add, reorder, remove) |
-| Family | relationship, name, photo, order |
-| Life timeline | year, title, description, photo, order |
-| Photographs and video | upload several photos at once, captions, order, remove; one video (MP4 or WebM) |
-| Visit, remember and contact | resting place and address (adds an **Open in Maps** button), service date / time / place, anniversary, **family email** for the Contact button |
-| Candle | optional background photo; remove an inappropriate candle name |
-| Sections and order | show / hide and reorder sections |
-| Texts and labels | every button, heading and message on the site, in English and Malayalam |
-| Backup and activity | download a full backup; see recent admin activity |
+Sign in with the credentials configured in `.env`. Each section saves independently and updates the live site immediately.
 
-Good to know:
-- A section with no content is hidden automatically, so a new site stays clean and minimal.
-- Fields that have **English and Malayalam** show a warning if Malayalam is empty. Visitors reading Malayalam then see the English text for that item.
-- Photos are converted to WebP and all hidden data (camera model, GPS location) is removed. Two sizes are made so phones load fast.
-- The Contact button opens the visitor's own email app. It is an ordinary email, not private messaging. Leave the email empty to hide the button.
+| Section | What you manage |
+| :--- | :--- |
+| Memorial details | Name, dates, quote, Bible verse and reference (EN + ML), portrait photo |
+| Biography and chapters | Main biography and expandable chapter cards (add, reorder, remove) |
+| Family | Relationship, name, photo, display order |
+| Life timeline | Year/date, title, description, single photo or multi-image stacked certificate deck |
+| Photographs and video | Batch photo uploads, captions, order, and one MP4/WebM video |
+| Visit, remember and contact | Resting place name and address (generates a Google Maps link), service details, anniversary note, family `mailto:` email |
+| Candle | Optional sanctuary background photo and moderation of active candle names |
+| Sections and order | Show, hide, and reorder public sections (empty sections hide automatically) |
+| Texts and labels | Every UI label and status message in English and Malayalam |
+| Backup and activity | Full ZIP backup (database + uploads), recent admin audit trail, and Visitor Activity Sheet (`/admin/visitors`) |
 
-### Extra login protection (optional)
-Run `python scripts/totp_setup.py`, add the printed `ADMIN_TOTP_SECRET=...` to `.env`, and add the secret to an authenticator app
-(Google / Microsoft Authenticator). Login then also needs the 6-digit code. SMS codes are not included because they need a paid SMS service.
+### Optional login hardening
+* **Authenticator 2FA (TOTP):** Run `python scripts/totp_setup.py`, add `ADMIN_TOTP_SECRET=...` to `.env`, and add the secret to an authenticator app (Google Authenticator, Bitwarden, etc.).
+* **Hashed password in `.env`:** Run `python scripts/make_hash.py` and set `ADMIN_PASSWORD_HASH=` instead of storing a plain-text `ADMIN_PASSWORD=`.
 
-To keep your password out of `.env` as plain text, run `python scripts/make_hash.py` and use `ADMIN_PASSWORD_HASH=` instead of `ADMIN_PASSWORD=`.
+## 3. Shared candle wall
+* Candles are stored on the server in SQLite using `BEGIN IMMEDIATE` transactions; every visitor sees the same wall.
+* Defaults: up to **30 active candles**, each lasting **72 hours**, oldest retired first (`MAX_ACTIVE_CANDLES`, `CANDLE_LIFETIME_HOURS`).
+* Rate limit: one candle per visitor every 3 minutes (`CANDLE_COOLDOWN_MINUTES`), tracked in memory via a per-process salted HMAC so the candle limiter itself does not store raw IPs.
+* Visitor names are optional plain text (max 50 characters, control characters stripped). Expired candles are retired and deleted automatically one day after expiry during candle reads and writes.
 
-## 3. The candle wall
-- Candles are saved on the **server**; every visitor sees the same wall. A candle is shown as lit only after the server has saved it.
-- Defaults come from the original project brief: **30 candles at once, each lasting at most 72 hours, oldest retired first**. Change with `MAX_ACTIVE_CANDLES` and `CANDLE_LIFETIME_HOURS` in `.env`.
-- One candle per device every 3 minutes (`CANDLE_COOLDOWN_MINUTES`). No IP address is stored; the limiter uses a temporary scrambled value kept in memory.
-- Visitor names are optional, plain text only, and deleted a day after the candle ends.
+## 4. Visitor Activity Sheet (`/admin/visitors`)
+* Public homepage visits are recorded privately for the family administrator to distinguish gravestone QR scans (`/?source=qr`) from direct links.
+* Logged fields: IST timestamp, entry source (`QR Scan` or `Direct Link`), client IP from `request.remote_addr`, User-Agent, primary language header, and referrer (automated bots/crawlers are filtered out by User-Agent).
+* Retention: capped at the most recent 50,000 rows in SQLite.
+* **Proxy safety:** Raw `X-Forwarded-For` and `X-Real-IP` headers are never read directly by the logger. Set `TRUSTED_PROXIES=1` in `.env` when running behind a reverse proxy so Werkzeug `ProxyFix` populates `request.remote_addr` safely.
 
-## 4. Putting it online
+## 5. Deployment
 
-You need a server (a small VPS is enough) and HTTPS. Example with gunicorn behind Caddy (Caddy gets the HTTPS certificate automatically):
+Run behind a reverse proxy with HTTPS (for example, Gunicorn + Caddy or PythonAnywhere):
 
 ```bash
 pip install -r requirements.txt
 gunicorn -w 1 --threads 8 -b 127.0.0.1:8000 run:app
 ```
 
-`Caddyfile`:
-```
+Example `Caddyfile`:
+
+```caddy
 your-domain.example {
     reverse_proxy 127.0.0.1:8000
     request_body { max_size 70MB }
 }
 ```
 
-In `.env` set `APP_ENV=production` and **`TRUSTED_PROXIES=1`** (otherwise every visitor looks like one person to the rate limiter).
-Use **one** gunicorn worker (`-w 1`): the login and candle rate limits live in memory. Threads give plenty of capacity for a memorial page.
-Run it as a service (systemd) so it restarts after a reboot, and `chmod 600 .env`.
+* Set `APP_ENV=production` and `TRUSTED_PROXIES=1` in `.env`, and restrict permissions (`chmod 600 .env`).
+* Use a **single worker** (`-w 1`) with threads: login lockouts, candle cooldowns, and TOTP replay tracking live in process memory.
 
-**QR code:** make the QR from the final `https://` address only after the site is live. Use high error correction ("H") and test-scan the printed result, in daylight, before it goes on the stone.
+## 6. Backups and restore
+Go to **Admin → Backup and activity → Download backup** to export a ZIP containing a clean SQLite snapshot (`memorial.db` with `admin_sessions` stripped) and all files in `uploads/`.
 
-## 5. Backups
-Admin → *Backup and activity* → **Download backup** gives one zip with the database and every upload. Do this after big changes and keep a copy off the server.
-To restore: stop the app, put `memorial.db` from the zip into `data/`, put the files in `uploads/` into `uploads/`, start the app.
+To restore: stop the application, replace `data/memorial.db` and the `uploads/` directory from the backup archive, and restart the application.
 
-## 6. Security: what is built in, and what is not
+## 7. Security controls and limitations
 
-Built in:
-- Admin login from `.env`, compared in constant time; same work whether or not the username is right. Lock-out per visitor (5 failures, 15 minutes), so strangers cannot lock *you* out.
-- Server-side sessions (30 minutes idle, 12 hours maximum), cookie `HttpOnly`, `SameSite=Strict`, `Secure` in production, limited to `/admin`. Sign-out ends the session on the server.
-- CSRF protection on every admin action; the public candle form checks it comes from the site itself (`Sec-Fetch-Site` / `Origin`).
-- Strict Content-Security-Policy (no inline scripts or styles, no outside sources), plus nosniff, frame blocking, same-origin referrer policy and HSTS over HTTPS.
-- All text is escaped by the template engine; nothing is inserted as HTML. Parameterised SQL only.
-- Uploads: allow-list of types, size caps, full image re-encoding, random file names, path-traversal-proof file serving. Videos are checked by file header and size only, and only the signed-in admin can upload them.
-- Visitors get **no cookies**. No analytics, no advertising, no third-party scripts, fonts are bundled.
-- Errors show a plain page; details stay in the server log.
+### Implemented controls
+* **Authentication & sessions:** Constant-time username check, Werkzeug password hashing, optional RFC 6238 TOTP with replay prevention, per-visitor login lockout (5 failures / 15 minutes), server-side SHA-256 hashed session tokens in SQLite (30-minute idle / 12-hour absolute timeout), and `HttpOnly; SameSite=Strict; Secure; Path=/admin` cookies.
+* **CSRF & origin checks:** Per-session CSRF tokens on all admin `POST` routes; `Sec-Fetch-Site` / `Origin` verification on the cookie-free public candle API.
+* **Headers & strict CSP:** `default-src 'none'; script-src 'self'; style-src 'self'` (no inline scripts or inline styles), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, COOP/CORP, `Cache-Control: no-store` on `/admin` and `/api`, and HSTS over HTTPS.
+* **Output encoding & SQL safety:** Jinja2 auto-escaping, explicit `markupsafe.escape` on visitor log rendering, `textContent` DOM rendering in `admin.js`, and parameterized SQLite queries throughout.
+* **Upload hardening:** JPEG/PNG/WebP allow-list, size limits, explicit pixel-count decompression-bomb check before decoding, full Pillow re-encoding to WebP (stripping EXIF/GPS metadata), random UUID filenames, and regex-validated media serving. Videos (admin-only) are checked by MP4/WebM header signature and size cap.
 
-Not built in (be honest with yourself about these):
-- **No website is 100% safe.** This one has a small attack surface, but your server, operating system, HTTPS setup, DNS account and the phone or laptop you sign in from matter just as much.
-- A weak or reused admin password defeats everything. Use 16+ random characters and turn on the authenticator code.
-- Protection against large floods of traffic (DDoS) must come from your host or a service in front of it.
-- Your hosting company and any proxy keep their own access logs (including IP addresses). This app does not store them.
-- Rate limits reset when the app restarts.
-- This was checked with 27 automated tests and browser tests. It has **not** had a professional penetration test.
+### Known limitations
+* Rate limits and TOTP replay state are stored in memory and reset on server restart (single-worker architecture).
+* Video files are validated by file signature and size cap rather than full server-side transcoding.
+* Large-scale DDoS mitigation, OS patching, TLS termination, and infrastructure access logs depend on the hosting provider.
+* Automated tests verify core behaviors, but the application has **not** undergone an independent third-party penetration test.
 
-Tests: `pip install pytest` then `python -m pytest -q tests`.
+## 8. Running automated tests
 
-## 7. Files
+Install development dependencies (which include `pytest`) and run the test suite:
+
+```bash
+pip install -r requirements-dev.txt
+pytest
 ```
-app/            the application (config, auth, candles, media, content, routes)
-app/templates/  public page, admin login and dashboard
-app/static/     css, js, bundled fonts
-tests/          automated tests
-scripts/        make_hash.py, totp_setup.py
-.env.example    copy to .env (never share or upload .env)
+
+The suite currently includes **32 automated tests** covering authentication, TOTP, CSRF, XSS escaping, security headers, strict CSP compliance, upload validation, decompression-bomb rejection, candle FIFO/expiry cleanup, proxy-safe visitor logging, backups, and fail-closed production configuration.
+
+## 9. Project structure
+
+```text
+app/                  Flask application (config, auth, db, candles, media, content, public/admin routes)
+app/templates/        Public memorial template, admin login/dashboard, and error page
+app/static/           CSS, vanilla JS, SVG favicon, and locally bundled WOFF2 fonts
+scripts/              Helper scripts (make_hash.py, totp_setup.py)
+tests/                Automated pytest suite (32 tests)
+data/                 SQLite database directory (memorial.db is git-ignored)
+uploads/              Uploaded media directory (media files are git-ignored)
+.env.example          Environment configuration template (never commit .env)
+pytest.ini            Pytest configuration
+requirements.txt      Production dependencies
+requirements-dev.txt  Development and testing dependencies
+run.py                Application entry point
 ```
