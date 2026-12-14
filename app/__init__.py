@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from flask import Flask, request, jsonify, render_template
+from flask import Flask, request, jsonify, render_template, abort
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from .config import load_config
@@ -28,6 +28,26 @@ def create_app(overrides=None):
     app.register_blueprint(public.bp)
     app.register_blueprint(admin.bp)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    @app.before_request
+    def enforce_body_limits():
+        if request.method not in ("POST", "PUT", "PATCH"):
+            return
+        p = request.path
+        if p == "/admin/upload":
+            return  # governed by MAX_CONTENT_LENGTH and per-type limits in media.py
+        if p == "/api/candles":
+            limit = 4 * 1024
+        elif p.startswith("/admin/save/"):
+            limit = 512 * 1024
+        else:
+            limit = 16 * 1024
+        cl = request.content_length
+        if cl is not None and cl > limit:
+            abort(413)
+        if cl is None and request.headers.get("Transfer-Encoding"):
+            if len(request.get_data()) > limit:
+                abort(413)
 
     @app.after_request
     def headers(resp):

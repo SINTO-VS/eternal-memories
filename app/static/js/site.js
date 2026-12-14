@@ -3,7 +3,7 @@
   const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
   let lang = "en", gc = 0, items = [], lastTrigger = null;
 
-  /* ---- unified bottom dock sliding golden pill ---- */
+  /* ---- unified bottom dock sliding pill ---- */
   const dock = $("#dock"), dockInner = $("#dockInner"), dockPill = $("#dockPill");
   const dockLinks = $$("#dock .dock-item");
   let activeSec = "", navLockUntil = 0;
@@ -84,7 +84,7 @@
     });
   });
 
-  /* ---- timeline golden progress line & continuous scroll spy ---- */
+  /* ---- timeline progress line & continuous scroll spy ---- */
   const tl = $("#tlList"), tlItems = $$("#tlList > li");
   const trackedSecs = dockLinks.map((a) => document.getElementById(a.dataset.sec)).filter(Boolean);
 
@@ -137,7 +137,7 @@
   updateScrollState();
   requestAnimationFrame(() => syncPill());
 
-  /* ---- luxury staggered scroll-reveal animations ---- */
+  /* ---- progressive scroll-reveal animations ---- */
   $$("#story .chaps .rv, .fam .rv, #visit .chaps .rv").forEach((el, i) => {
     el.style.setProperty("--d", ((i % 4) * 75) + "ms");
   });
@@ -146,6 +146,7 @@
   });
 
   if ("IntersectionObserver" in window) {
+    document.documentElement.classList.add("js");
     const rev = new IntersectionObserver((es) => es.forEach((x) => {
       if (x.isIntersecting) {
         x.target.classList.add("in-view");
@@ -174,12 +175,16 @@
       const total = cards.length;
       cards.forEach((c, i) => {
         const diff = (i - idx + total) % total;
+        const active = diff === 0;
         c.classList.remove("is-active", "is-next", "is-third", "is-fourth", "is-hidden");
-        if (diff === 0) c.classList.add("is-active");
+        if (active) c.classList.add("is-active");
         else if (diff === 1) c.classList.add("is-next");
         else if (diff === 2) c.classList.add("is-third");
         else if (diff === 3) c.classList.add("is-fourth");
         else c.classList.add("is-hidden");
+        c.inert = !active;
+        c.tabIndex = active ? 0 : -1;
+        c.setAttribute("aria-hidden", active ? "false" : "true");
       });
       if (cnt) cnt.textContent = (idx + 1) + " / " + total;
     }
@@ -211,7 +216,7 @@
     layoutStack();
   });
 
-  /* ---- instant zero-black group photo viewer (lightbox) ---- */
+  /* ---- group photo viewer (lightbox) ---- */
   const lb = $("#lb"), lbs = $("#lbs"), allLb = $$("[data-lb]");
   function getGrp(el) {
     const v = el.getAttribute("data-lb");
@@ -297,5 +302,4 @@
       else if (e.key === "Tab") wrap(e, lb);
     }
   });
-  window.EM = { lang: () => lang };
 })();

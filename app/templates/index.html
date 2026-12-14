@@ -9,9 +9,10 @@
 <meta name="theme-color" content="#0a0807">
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="{{ url_for('static', filename='fonts/cormorant-garamond-latin-400-normal.woff2') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/site.css') }}?v=4.1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/site.css') }}?v=4.2">
 </head>
 <body>
+<a class="skip-link" href="#main-content"><span data-l="en">Skip to main content</span><span data-l="ml">പ്രധാന ഭാഗത്തേക്ക് പോകുക</span></a>
 <div class="langw"><div class="lang" role="group"{{ A('aria-label','language') }}><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="ml" aria-pressed="false">മലയാളം</button></div></div>
 
 <div id="pg">
@@ -27,7 +28,7 @@
  {% if has(site.verse) %}<p class="verse h-anim hd-7">{{ L(site.verse) }}{% if has(site.verse_ref) %} <span class="ref">{{ L(site.verse_ref) }}</span>{% endif %}</p>{% endif %}
 </header>
 
-<main id="main-content">
+<main id="main-content" tabindex="-1">
 {% for k in v.sections %}
 {% if k == 'story' %}
 <section class="sec" id="story"><div class="in">
@@ -102,12 +103,12 @@
    {% if k == 'story' %}
    <a href="#story" class="dock-item" data-sec="story">
     <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-    <span class="dock-lbl"><span data-l="en">Story</span><span data-l="ml">കഥ</span></span>
+    <span class="dock-lbl">{{ T('dock_story') }}</span>
    </a>
    {% elif k == 'family' %}
    <a href="#family" class="dock-item" data-sec="family">
     <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-    <span class="dock-lbl"><span data-l="en">Family</span><span data-l="ml">കുടുംബം</span></span>
+    <span class="dock-lbl">{{ T('dock_family') }}</span>
    </a>
    {% elif k == 'candle' %}
    <a href="#candle" class="dock-item" data-sec="candle">
@@ -127,7 +128,7 @@
    {% elif k == 'visit' %}
    <a href="#visit" class="dock-item" data-sec="visit">
     <svg class="dock-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-    <span class="dock-lbl"><span data-l="en">Visit</span><span data-l="ml">സന്ദർശനം</span></span>
+    <span class="dock-lbl">{{ T('dock_visit') }}</span>
    </a>
    {% endif %}
   {% endfor %}
@@ -140,7 +141,8 @@
  </div>
 </nav>
 
-<div class="lb" id="lb" role="dialog" aria-modal="true" hidden>
+<div class="lb" id="lb" role="dialog" aria-modal="true" aria-labelledby="lbTitle" hidden>
+ <h2 id="lbTitle" class="sr"><span data-l="en">Photograph viewer</span><span data-l="ml">ചിത്ര കാഴ്ച</span></h2>
  <div class="lbs" id="lbs"></div><p class="lbcap" id="lbcap"></p>
  <button class="lbx" id="lbx" type="button"{{ A('aria-label','close') }}>&times;</button>
  <button class="lbn lbp" id="lbp" type="button"{{ A('aria-label','prev') }}>&lsaquo;</button>
@@ -148,7 +150,7 @@
  <p class="lbc" id="lbc" aria-live="polite"></p>
 </div>
 <script type="application/json" id="i18n">{{ js_strings|tojson }}</script>
-<script src="{{ url_for('static', filename='js/site.js') }}?v=4.0" defer></script>
-<script src="{{ url_for('static', filename='js/candle.js') }}?v=4.0" defer></script>
+<script src="{{ url_for('static', filename='js/site.js') }}?v=4.2" defer></script>
+<script src="{{ url_for('static', filename='js/candle.js') }}?v=4.2" defer></script>
 </body>
 </html>

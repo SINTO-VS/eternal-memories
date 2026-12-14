@@ -1,15 +1,25 @@
+import threading
+import time
 from urllib.parse import urlparse
 from datetime import datetime, timezone, timedelta
 from flask import Blueprint, render_template, request, jsonify, abort, current_app, send_from_directory, Response
 from . import content, candles
-from .db import db
+from .db import db, now_iso
 from .auth import ip_key, candle_limiter
 from .media import NAME_RE
 
 bp = Blueprint("public", __name__)
 _warned = [False]
-_visit_counter = [0]
 IST = timezone(timedelta(hours=5, minutes=30))
+_DEDUP_SEC = 60
+
+
+def _visit_state():
+    st = current_app.extensions.get("visit_state")
+    if st is None:
+        st = {"lock": threading.Lock(), "dedup": {}, "count": 0}
+        current_app.extensions["visit_state"] = st
+    return st
 
 
 def same_origin():
@@ -18,37 +28,70 @@ def same_origin():
     if site:
         return site == "same-origin"
     o = request.headers.get("Origin") or request.headers.get("Referer") or ""  # older browsers
-    return bool(o) and o != "null" and urlparse(o).netloc == request.host
+    if not o or o == "null":
+        return False
+    p = urlparse(o)
+    return bool(p.scheme and p.netloc) and p.scheme == request.scheme and p.netloc == request.host
+
+
+def _safe_ref_origin(raw_ref):
+    if not raw_ref:
+        return ""
+    p = urlparse(raw_ref)
+    if p.scheme in ("http", "https") and p.netloc:
+        return f"{p.scheme}://{p.netloc}"[:100]
+    return ""
 
 
 def log_visit():
-    """Logs human visitors (both QR and Direct) into SQLite safely."""
+    """Logs human visitors (both QR-tagged and Direct) into SQLite with dedup and retention."""
     try:
         ua = (request.headers.get("User-Agent") or "").strip()
+        if not ua:
+            return
         ua_low = ua.lower()
         if any(b in ua_low for b in ("bot", "spider", "crawler", "headless", "python-requests", "curl", "uptime")):
             return
 
         raw_src = (request.args.get("source") or request.args.get("s") or "").strip().lower()
-        source = "QR Scan" if raw_src == "qr" else "Direct Link"
+        source = "QR-tagged visit" if raw_src == "qr" else "Direct Link"
 
         # Trust only request.remote_addr (normalized by ProxyFix when TRUSTED_PROXIES > 0)
         ip = (request.remote_addr or "")[:64]
 
+        st = _visit_state()
+        now_ts = time.time()
+        should_prune = False
+        with st["lock"]:
+            dedup = st["dedup"]
+            dkey = (ip, source)
+            if now_ts - dedup.get(dkey, 0) < _DEDUP_SEC:
+                return
+            if len(dedup) > 5000:
+                cutoff_ts = now_ts - _DEDUP_SEC
+                st["dedup"] = {k: t for k, t in dedup.items() if t > cutoff_ts}
+                dedup = st["dedup"]
+            dedup[dkey] = now_ts
+            st["count"] += 1
+            should_prune = (st["count"] % 50 == 0)
+
         lang = (request.headers.get("Accept-Language") or "").split(",")[0].strip()[:20]
-        ref = (request.headers.get("Referer") or "").strip()[:100]
+        ref = _safe_ref_origin((request.headers.get("Referer") or "").strip())
         full_ua = ua[:300] + (f" | Lang: {lang}" if lang else "") + (f" | Ref: {ref}" if ref else "")
         now_ist = datetime.now(IST).strftime("%d %b %Y, %I:%M:%S %p")
+        created_utc = now_iso()
 
         con = db()
         con.execute(
-            "INSERT INTO visitor_logs (timestamp, ip_address, user_agent, source) VALUES (?, ?, ?, ?)",
-            (now_ist, ip, full_ua, source),
+            "INSERT INTO visitor_logs (timestamp, ip_address, user_agent, source, created_at) VALUES (?, ?, ?, ?, ?)",
+            (now_ist, ip, full_ua, source, created_utc),
         )
-        _visit_counter[0] += 1
-        if _visit_counter[0] % 100 == 0:
+        if should_prune:
+            days = current_app.config.get("VISITOR_LOG_RETENTION_DAYS", 90)
+            age_cut = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            con.execute("DELETE FROM visitor_logs WHERE created_at != '' AND created_at < ?", (age_cut,))
             con.execute(
-                "DELETE FROM visitor_logs WHERE id NOT IN (SELECT id FROM visitor_logs ORDER BY id DESC LIMIT 50000)"
+                "DELETE FROM visitor_logs WHERE id <= (SELECT id FROM visitor_logs ORDER BY id DESC LIMIT 1 OFFSET 50000)"
             )
     except Exception:
         current_app.logger.exception("Visitor logging failed")
@@ -110,14 +153,17 @@ def api_light():
         _warned[0] = True
         current_app.logger.warning("X-Forwarded-For header seen but TRUSTED_PROXIES=0. Behind a proxy, set TRUSTED_PROXIES=1 or every visitor looks like the same person to the rate limiter.")
     key = ip_key()
-    if candle_limiter.blocked(key, 1, cfg["CANDLE_COOLDOWN_SEC"]):
+    if not candle_limiter.try_acquire(key, 1, cfg["CANDLE_COOLDOWN_SEC"]):
         return jsonify(error="rate"), 429
     name = candles.clean_name(data.get("name"))
     try:
         cid = candles.light(db(), name, cfg["CANDLE_MAX"], cfg["CANDLE_HOURS"])
     except RuntimeError:
+        candle_limiter.refund(key)
         return jsonify(error="busy"), 503
-    candle_limiter.add(key, cfg["CANDLE_COOLDOWN_SEC"])
+    except Exception:
+        candle_limiter.refund(key)
+        raise
     return jsonify(id=cid, name=name), 201
 
 

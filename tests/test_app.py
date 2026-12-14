@@ -1,24 +1,25 @@
 import io
-import json
 import re
 import sqlite3
+import tempfile
+import threading
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
-from app import auth, candles, create_app
+from app import auth, candles, content, create_app, db as dbm, media
 from app.config import ConfigError, load_config
 
 PW = "correct horse battery"
-HOST = {"base_url": "http://localhost"}
 
 
 def make_app(tmp_path, **extra):
     auth.login_limiter.h.clear()
     auth.candle_limiter.h.clear()
-    auth._last_counter[0] = 0
+    auth._last_counter[0] = -1
     cfg = {"APP_ENV": "testing", "SECRET_KEY": "x" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": PW,
            "DATABASE_PATH": str(tmp_path / "t.db"), "UPLOAD_DIR": str(tmp_path / "up"), "CANDLE_COOLDOWN_MINUTES": "0", "MAX_ACTIVE_CANDLES": "5"}
     cfg.update(extra)
@@ -183,6 +184,7 @@ def test_candles_cap_fifo_and_expiry(client, app):
     con = sqlite3.connect(app.config["DATABASE_PATH"])
     con.execute("UPDATE candles SET expires_at='2000-01-01T00:00:00Z'")
     con.commit()
+    con.close()
     assert client.get("/api/candles").get_json()["candles"] == []
 
 
@@ -249,6 +251,7 @@ def test_idle_session_expires(client, app):
     con = sqlite3.connect(app.config["DATABASE_PATH"])
     con.execute("UPDATE admin_sessions SET last_seen = last_seen - 99999")
     con.commit()
+    con.close()
     assert client.get("/admin/").status_code == 302
 
 
@@ -265,6 +268,7 @@ def test_backup_zip_has_data_but_no_sessions(client, app):
     con = sqlite3.connect(tmp)
     assert con.execute("SELECT COUNT(*) FROM admin_sessions").fetchone()[0] == 0
     assert "Backup Test" in con.execute("SELECT value FROM settings WHERE key='site'").fetchone()[0]
+    con.close()
 
 
 def test_unused_uploads_are_cleaned_up(client, app):
@@ -273,6 +277,7 @@ def test_unused_uploads_are_cleaned_up(client, app):
     con = sqlite3.connect(app.config["DATABASE_PATH"])
     con.execute("UPDATE media SET created_at='2000-01-01T00:00:00Z'")
     con.commit()
+    con.close()
     save(client, "identity", {"name": "x", "portrait": ""})
     assert client.get(info["url"]).status_code == 404
 
@@ -297,6 +302,7 @@ def test_production_refuses_weak_settings():
 
 def test_totp_rfc6238_vector_and_replay():
     import base64
+    auth._last_counter[0] = -1
     secret = base64.b32encode(b"12345678901234567890").decode().rstrip("=")
     assert auth.totp_ok(secret, "287082", now=59)          # RFC 6238 test vector (T=59)
     assert not auth.totp_ok(secret, "287082", now=59)      # a code works only once
@@ -309,6 +315,7 @@ def test_totp_required_at_login(tmp_path):
     c = make_app(tmp_path, ADMIN_TOTP_SECRET=secret).test_client()
     assert login(c).status_code == 401                      # password alone is not enough
     assert "authenticator" in c.get("/admin/login").get_data(as_text=True)
+
 
 def test_invalid_app_env_is_rejected():
     with pytest.raises(ConfigError):
@@ -347,16 +354,215 @@ def test_visitor_log_ignores_spoofed_headers_and_escapes_xss(client, app):
     con.close()
     assert row is not None
     assert row[0] not in ("1.2.3.4", "5.6.7.8")
-    assert row[2] == "QR Scan"
+    assert row[2] == "QR-tagged visit"
     login(client)
     page = client.get("/admin/visitors").get_data(as_text=True)
     assert "<script>alert(1)" not in page
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
 
 
-def test_decompression_bomb_warning_is_rejected(client, monkeypatch):
+def test_oversized_pixel_dimensions_rejected(client, monkeypatch):
     login(client)
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
-    # 35x35 = 1225 pixels triggers Pillow's DecompressionBombWarning (between 1x and 2x limit)
-    r = upload(client, png(35, 35), "bomb.png")
-    assert r.status_code == 400  
+    with pytest.warns(Image.DecompressionBombWarning):
+        r = upload(client, png(35, 35), "bomb.png")
+    assert r.status_code == 400
+
+
+def test_numeric_config_bounds_and_bad_hash():
+    base = {"APP_ENV": "testing", "SECRET_KEY": "k" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": PW}
+    for bad in (
+        {"LOGIN_MAX_FAILURES": "0"},
+        {"SESSION_MINUTES": "-1"},
+        {"CANDLE_LIFETIME_HOURS": "0"},
+        {"MAX_IMAGE_MB": "not-a-number"},
+        {"TRUSTED_PROXIES": "-1"},
+        {"ADMIN_PASSWORD_HASH": "malformed-hash"},
+    ):
+        with pytest.raises(ConfigError):
+            load_config({**base, **bad})
+
+
+def test_body_size_limits_on_non_upload_routes(client):
+    big_json = '{"name":"' + ("a" * 5000) + '"}'
+    r1 = client.post("/api/candles", data=big_json, content_type="application/json", headers={"Origin": "http://localhost"})
+    assert r1.status_code == 413
+    r2 = client.post("/admin/login", data={"username": "a" * 20000, "password": "b"})
+    assert r2.status_code == 413
+
+
+def test_limiter_evicts_without_clearing_all_and_is_atomic(monkeypatch):
+    lim = auth.Limiter()
+    barrier = threading.Barrier(10)
+    results = []
+    rlock = threading.Lock()
+
+    def worker():
+        barrier.wait()
+        ok = lim.try_acquire("same-ip", 3, 60)
+        with rlock:
+            results.append(ok)
+
+    threads = [threading.Thread(target=worker) for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(True) == 3 and results.count(False) == 7
+
+    lim2 = auth.Limiter()
+    monkeypatch.setattr(lim2, "MAX_KEYS", 3)
+    for k in ("k1", "k2", "k3", "k4"):
+        assert lim2.try_acquire(k, 1, 60)
+    assert len(lim2.h) == 3 and "k4" in lim2.h and "k3" in lim2.h
+
+
+def test_totp_time_zero_and_concurrent_replay():
+    import base64
+    raw = b"12345678901234567890"
+    secret = base64.b32encode(raw).decode().rstrip("=")
+    auth._last_counter[0] = -1
+    code0 = auth._hotp(raw, 0)
+    assert auth.totp_ok(secret, code0, now=0)
+    assert not auth.totp_ok(secret, code0, now=0)
+
+    barrier = threading.Barrier(6)
+    results = []
+    rlock = threading.Lock()
+
+    def worker():
+        barrier.wait()
+        ok = auth.totp_ok(secret, "287082", now=59)
+        with rlock:
+            results.append(ok)
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(True) == 1
+
+
+def test_content_limits_and_layout_boolean_validation(client):
+    login(client)
+    too_many = [{"title": {"en": f"c{i}", "ml": ""}, "text": {"en": "t", "ml": ""}} for i in range(9)]
+    assert save(client, "story", {"bio": {"en": "", "ml": ""}, "chapters": too_many}).status_code == 400
+    assert save(client, "layout", {"layout": [{"key": "story", "on": "false"}]}).status_code == 400
+
+
+def test_concurrent_section_saves_do_not_overwrite(app):
+    barrier = threading.Barrier(2)
+    errors = []
+
+    def save_part(section, payload):
+        con = dbm.connect(app.config["DATABASE_PATH"])
+        try:
+            with app.app_context():
+                barrier.wait()
+                content.save_section(con, section, payload)
+        except Exception as e:
+            errors.append(e)
+        finally:
+            con.close()
+
+    t1 = threading.Thread(target=save_part, args=("identity", {"name": "Saved Name"}))
+    t2 = threading.Thread(target=save_part, args=("story", {"bio": {"en": "Saved Bio", "ml": ""}, "chapters": []}))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert not errors
+    con = dbm.connect(app.config["DATABASE_PATH"])
+    try:
+        with app.app_context():
+            s = content.get_site(con)
+    finally:
+        con.close()
+    assert s["name"] == "Saved Name" and s["bio"]["en"] == "Saved Bio"
+
+
+def test_media_storage_quota_and_db_failure_rollback(client, app):
+    login(client)
+    app.config["MAX_UPLOAD_TOTAL_BYTES"] = 50
+    assert upload(client, png()).status_code == 400
+
+    class FailingCon:
+        def execute(self, *a, **k):
+            raise sqlite3.OperationalError("simulated db failure")
+
+    with pytest.raises(sqlite3.OperationalError):
+        media.save_image(io.BytesIO(png()), FailingCon(), app.config["UPLOAD_DIR"], 1024 * 1024)
+    assert list(Path(app.config["UPLOAD_DIR"]).glob("*.webp*")) == []
+
+
+def test_backup_cleans_temp_file_on_failure(client, monkeypatch):
+    login(client)
+    tok = csrf(client)
+    created = []
+    orig_ntf = tempfile.NamedTemporaryFile
+
+    def tracked_ntf(*a, **k):
+        f = orig_ntf(*a, **k)
+        created.append(f.name)
+        return f
+
+    def broken_zip(*a, **k):
+        raise RuntimeError("zip failure")
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", tracked_ntf)
+    monkeypatch.setattr(zipfile, "ZipFile", broken_zip)
+    client.application.config["PROPAGATE_EXCEPTIONS"] = False
+    r = client.post("/admin/backup", data={"csrf": tok})
+    assert r.status_code == 500
+    assert created and not Path(created[0]).exists()
+
+
+def test_same_origin_scheme_check_and_proxyfix_visitor_log(tmp_path):
+    app2 = make_app(tmp_path, TRUSTED_PROXIES="1")
+    c2 = app2.test_client()
+    assert c2.post("/api/candles", json={"name": "a"}, headers={"Origin": "https://localhost"}).status_code == 403
+    assert c2.get("/?source=qr", headers={
+        "X-Forwarded-For": "203.0.113.9",
+        "User-Agent": "Mozilla/5.0",
+        "Referer": "https://example.org/private?token=secret",
+    }).status_code == 200
+    assert c2.get("/", headers={"X-Forwarded-For": "203.0.113.10", "User-Agent": "curl/8.0"}).status_code == 200
+    assert c2.get("/", headers={"X-Forwarded-For": "203.0.113.11", "User-Agent": ""}).status_code == 200
+
+    con = sqlite3.connect(app2.config["DATABASE_PATH"])
+    rows = con.execute("SELECT ip_address, user_agent, source FROM visitor_logs").fetchall()
+    con.close()
+    assert len(rows) == 1
+    assert rows[0][0] == "203.0.113.9"
+    assert rows[0][2] == "QR-tagged visit"
+    assert "token=secret" not in rows[0][1] and "https://example.org" in rows[0][1]
+
+    login(c2)
+    page = c2.get("/admin/visitors?filter=qr").get_data(as_text=True)
+    assert "203.0.113.9" in page and "QR-Tagged Visits (1)" in page
+
+
+def test_public_accessibility_and_candle_retention_boundary(client, app):
+    html = client.get("/").get_data(as_text=True)
+    assert 'class="skip-link"' in html and 'aria-labelledby="lbTitle"' in html
+
+    assert client.post("/api/candles", json={"name": "BoundaryGuest"}, headers={"Origin": "http://localhost"}).status_code == 201
+    con = sqlite3.connect(app.config["DATABASE_PATH"])
+    one_hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    con.execute("UPDATE candles SET expires_at=?", (one_hour_ago,))
+    con.commit()
+    con.close()
+    assert client.get("/api/candles").get_json()["candles"] == []
+    con = sqlite3.connect(app.config["DATABASE_PATH"])
+    row = con.execute("SELECT active FROM candles").fetchone()
+    assert row is not None and row[0] == 0  # retired, kept for 24h after expiry
+
+    over_day_ago = (datetime.now(timezone.utc) - timedelta(hours=25)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    con.execute("UPDATE candles SET expires_at=?", (over_day_ago,))
+    con.commit()
+    con.close()
+    assert client.get("/api/candles").get_json()["candles"] == []
+    con = sqlite3.connect(app.config["DATABASE_PATH"])
+    assert con.execute("SELECT COUNT(*) FROM candles").fetchone()[0] == 0
+    con.close()

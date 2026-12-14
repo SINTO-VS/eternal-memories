@@ -73,6 +73,7 @@
     draw(); return wrap;
   }
   function pickMulti(label, obj, sec) {
+    const maxPhotos = lim.event_photos || 30;
     if (!Array.isArray(obj.photos)) {
       obj.photos = obj.photo ? [obj.photo] : [];
     } else if (obj.photo && !obj.photos.includes(obj.photo)) {
@@ -89,8 +90,8 @@
         const item = h("div", { class: "multi-item" },
           h("img", { class: "th", src: m.thumb || m.url, alt: "" }),
           h("div", { class: "ab" },
-            idx > 0 ? h("button", { type: "button", text: "←", onclick: () => { [obj.photos[idx - 1], obj.photos[idx]] = [obj.photos[idx], obj.photos[idx - 1]]; dirty(sec); draw(); } }) : null,
-            idx < obj.photos.length - 1 ? h("button", { type: "button", text: "→", onclick: () => { [obj.photos[idx + 1], obj.photos[idx]] = [obj.photos[idx], obj.photos[idx + 1]]; dirty(sec); draw(); } }) : null,
+            idx > 0 ? h("button", { type: "button", text: "←", "aria-label": "Move photograph earlier", title: "Move photograph earlier", onclick: () => { [obj.photos[idx - 1], obj.photos[idx]] = [obj.photos[idx], obj.photos[idx - 1]]; dirty(sec); draw(); } }) : null,
+            idx < obj.photos.length - 1 ? h("button", { type: "button", text: "→", "aria-label": "Move photograph later", title: "Move photograph later", onclick: () => { [obj.photos[idx + 1], obj.photos[idx]] = [obj.photos[idx], obj.photos[idx + 1]]; dirty(sec); draw(); } }) : null,
             h("button", { type: "button", text: "Remove", onclick: () => { obj.photos.splice(idx, 1); dirty(sec); draw(); } })
           )
         );
@@ -99,6 +100,10 @@
       const fi = h("input", { type: "file", multiple: true, hidden: true, accept: "image/jpeg,image/png,image/webp" });
       fi.onchange = async () => {
         for (const f of [...fi.files]) {
+          if (obj.photos.length >= maxPhotos) {
+            toast("Maximum " + maxPhotos + " photos allowed per event.", true);
+            break;
+          }
           try {
             const m2 = await upload(f, "image");
             obj.photos.push(m2.id);
@@ -108,12 +113,13 @@
         fi.value = "";
         draw();
       };
+      const atLimit = obj.photos.length >= maxPhotos;
       const btnRow = h("div", { class: "pickrow" },
-        h("button", { type: "button", onclick: () => fi.click(), text: obj.photos.length ? "Add more photos / certificates (" + obj.photos.length + ")" : "Choose photo(s)" }),
+        h("button", { type: "button", disabled: atLimit, onclick: () => fi.click(), text: obj.photos.length ? "Add photos / certificates (" + obj.photos.length + "/" + maxPhotos + ")" : "Choose photo(s)" }),
         obj.photos.length > 1 ? h("button", { type: "button", onclick: () => { obj.photos = []; dirty(sec); draw(); }, text: "Clear all" }) : null,
         fi
       );
-      wrap.append(listRow, btnRow, h("p", { class: "hint", text: "Upload 1 photo for a normal milestone, or select multiple images (10–20 certificates) to display as an interactive stacked card deck." }));
+      wrap.append(listRow, btnRow, h("p", { class: "hint", text: "Upload 1 photo for a normal milestone, or up to " + maxPhotos + " images to display as a stacked card deck." }));
     };
     draw(); return wrap;
   }
@@ -123,7 +129,20 @@
   }
   function list(arr, sec, make, label, body, opts = {}) {
     const box = h("div");
-    const redraw = (fk) => { const y = scrollY; box.replaceChildren(...build()); scrollTo(0, y); if (fk) { const n = box.querySelector('[data-fk="' + fk + '"]'); if (n && !n.disabled) n.focus({ preventScroll: true }); } };
+    let addBtn = null;
+    const syncAdd = () => {
+      if (!addBtn || !opts.max) return;
+      const atMax = arr.length >= opts.max;
+      addBtn.disabled = atMax;
+      addBtn.textContent = (opts.addText || "Add") + " (" + arr.length + "/" + opts.max + ")";
+    };
+    const redraw = (fk) => {
+      const y = scrollY;
+      box.replaceChildren(...build());
+      syncAdd();
+      scrollTo(0, y);
+      if (fk) { const n = box.querySelector('[data-fk="' + fk + '"]'); if (n && !n.disabled) n.focus({ preventScroll: true }); }
+    };
     const build = () => arr.map((it, i) => {
       const acts = h("div", { class: "ab" });
       const b = (t, f, k, dis) => h("button", { type: "button", "data-fk": (it.id || it.key) + ":" + k, onclick: f, disabled: dis || false, text: t });
@@ -137,7 +156,17 @@
     });
     box.append(...build());
     const wrapper = h("div", null, box);
-    if (!opts.noAdd) wrapper.append(h("button", { type: "button", class: "p", text: opts.addText || "Add", onclick: () => { arr.push(make()); dirty(sec); redraw(); } }));
+    if (!opts.noAdd) {
+      addBtn = h("button", {
+        type: "button", class: "p", text: opts.addText || "Add",
+        onclick: () => {
+          if (opts.max && arr.length >= opts.max) { toast("Maximum limit (" + opts.max + ") reached.", true); return; }
+          arr.push(make()); dirty(sec); redraw();
+        }
+      });
+      syncAdd();
+      wrapper.append(addBtn);
+    }
     return wrapper;
   }
   async function save(sec, payload, btn) {
@@ -173,29 +202,36 @@
     return section(s, "Biography and chapters", [
       bil("Main biography", S, "bio", { area: 1, rows: 6, max: 4000 }, s),
       h("h3", { text: "Chapters" }), h("p", { class: "hint", text: "Chapters appear as tap-to-open cards. A chapter with no text is hidden." }),
-      list(S.chapters, s, () => ({ id: uid(), title: { en: "", ml: "" }, text: { en: "", ml: "" } }), (c) => c.title.en, (c) => [bil("Chapter title", c, "title", { max: 60 }, s), bil("Chapter text", c, "text", { area: 1, rows: 5, max: 3000 }, s)], { addText: "Add a chapter" }),
+      list(S.chapters, s, () => ({ id: uid(), title: { en: "", ml: "" }, text: { en: "", ml: "" } }), (c) => c.title.en, (c) => [bil("Chapter title", c, "title", { max: 60 }, s), bil("Chapter text", c, "text", { area: 1, rows: 5, max: 3000 }, s)], { addText: "Add a chapter", max: lim.chapters || 8 }),
     ], () => ({ bio: S.bio, chapters: S.chapters }));
   }
   function family() {
     const s = "family";
     return section(s, "Family", [list(S.family, s, () => ({ id: uid(), role: { en: "", ml: "" }, name: "", photo: "" }), (f) => (f.role.en || "") + (f.name ? ": " + f.name : ""),
-      (f) => [bil("Relationship", f, "role", { max: 60 }, s), txt("Name", f, "name", { max: 80 }, s), pick("Photo", f, "photo", "image", s)], { addText: "Add a family member" }),
+      (f) => [bil("Relationship", f, "role", { max: 60 }, s), txt("Name", f, "name", { max: 80 }, s), pick("Photo", f, "photo", "image", s)], { addText: "Add a family member", max: lim.family || 20 }),
       h("p", { class: "hint", text: "A member with no name and no photo is not shown on the website." })], () => ({ family: S.family }));
   }
   function life() {
     const s = "life";
     return section(s, "Life timeline", [list(S.events, s, () => ({ id: uid(), year: "", title: { en: "", ml: "" }, text: { en: "", ml: "" }, photo: "", photos: [] }), (e) => (e.title.en || "") + (e.year ? " (" + e.year + ")" : ""),
-      (e) => [txt("Year or date", e, "year", { max: 30 }, s), bil("Title", e, "title", { max: 80 }, s), bil("Description", e, "text", { area: 1, max: 800 }, s), pickMulti("Photo(s) / Certificates", e, s)], { addText: "Add a life event" }),
+      (e) => [txt("Year or date", e, "year", { max: 30 }, s), bil("Title", e, "title", { max: 80 }, s), bil("Description", e, "text", { area: 1, max: 800 }, s), pickMulti("Photo(s) / Certificates", e, s)], { addText: "Add a life event", max: lim.events || 40 }),
       h("p", { class: "hint", text: "Events with no year, no description and no photo are not shown." })], () => ({ events: S.events }));
   }
   function gallery() {
-    const s = "gallery", multi = h("input", { type: "file", multiple: true, hidden: true, accept: "image/jpeg,image/png,image/webp" });
+    const s = "gallery", maxGal = lim.gallery || 60;
+    const multi = h("input", { type: "file", multiple: true, hidden: true, accept: "image/jpeg,image/png,image/webp" });
     const g = h("div");
     multi.onchange = async () => {
-      for (const f of [...multi.files]) { try { const m = await upload(f, "image"); S.gallery.push({ id: uid(), media: m.id, caption: { en: "", ml: "" } }); dirty(s); } catch (e) { toast(f.name + ": " + e.message, true); } }
+      for (const f of [...multi.files]) {
+        if (S.gallery.length >= maxGal) {
+          toast("Maximum " + maxGal + " gallery photographs allowed.", true);
+          break;
+        }
+        try { const m = await upload(f, "image"); S.gallery.push({ id: uid(), media: m.id, caption: { en: "", ml: "" } }); dirty(s); } catch (e) { toast(f.name + ": " + e.message, true); }
+      }
       multi.value = ""; render();
     };
-    g.append(h("button", { type: "button", class: "p", text: "Add photographs", onclick: () => multi.click() }), multi,
+    g.append(h("button", { type: "button", class: "p", disabled: S.gallery.length >= maxGal, text: "Add photographs (" + S.gallery.length + "/" + maxGal + ")", onclick: () => multi.click() }), multi,
       list(S.gallery, s, null, (x) => (x.caption.en || "Photograph"), (x) => [M[x.media] ? h("img", { class: "th", src: M[x.media].thumb, alt: "" }) : null, bil("Caption", x, "caption", { max: 120 }, s)], { noAdd: true }),
       h("h3", { text: "Video" }), pick("Video file", S.video, "media", "video", s), bil("Video caption", S.video, "caption", { max: 120 }, s));
     return section(s, "Photographs and video", g, () => ({ gallery: S.gallery, video: S.video }));

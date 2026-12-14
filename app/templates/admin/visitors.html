@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Visitor Logs — Eternal Memories Administrator</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}?v=2.4">
+</head>
+<body>
+<header class="top vtop">
+  <div>
+    <h1>Visitor Activity Sheet</h1>
+    <p class="muted">Log of homepage visits (entries tagged with <code>?source=qr</code> or direct links). Kept for {{ retention_days }} days; showing up to the latest {{ display_limit }} matching entries.</p>
+  </div>
+  <div class="acts">
+    <a class="btn" href="/admin/">← Back to Admin</a>
+  </div>
+</header>
+<main class="wrap vwrap">
+  <div class="pickrow vbar">
+    <a class="btn {% if flt == 'all' %}p{% endif %}" href="/admin/visitors?filter=all">All Visits ({{ total_count }})</a>
+    <a class="btn {% if flt == 'qr' %}p{% endif %}" href="/admin/visitors?filter=qr">QR-Tagged Visits ({{ qr_count }})</a>
+    <a class="btn {% if flt == 'direct' %}p{% endif %}" href="/admin/visitors?filter=direct">Direct Link ({{ direct_count }})</a>
+  </div>
+  <div class="vscroll">
+    <table class="vtable">
+      <thead>
+        <tr>
+          <th>No.</th>
+          <th>Date &amp; Time (IST)</th>
+          <th>Entry Source</th>
+          <th>IP Address</th>
+          <th>Device &amp; Browser</th>
+          <th>Full Technical Details (User-Agent / Lang)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if entries %}
+          {% for e in entries %}
+          <tr>
+            <td>{{ e.idx }}</td>
+            <td>{{ e.timestamp }}</td>
+            <td><span class="vbadge{% if e.is_qr %} qr{% endif %}">{{ e.source }}</span></td>
+            <td><code>{{ e.ip }}</code></td>
+            <td><strong>{{ e.dev }}</strong><br><small>{{ e.br }}</small></td>
+            <td class="vua">{{ e.ua }}</td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr><td colspan="6">No visitor records found for this filter.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</main>
+</body>
+</html>

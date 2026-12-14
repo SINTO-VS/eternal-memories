@@ -2,12 +2,15 @@
 import json
 import re
 import secrets
+import sqlite3
+import time
 from flask import g
 from markupsafe import Markup, escape
 from urllib.parse import quote
 from .db import db, now_iso
 
 SECTION_KEYS = ["story", "family", "candle", "life", "gallery", "visit"]
+LIMITS = {"chapters": 8, "family": 20, "events": 40, "gallery": 60, "event_photos": 30}
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
@@ -19,6 +22,7 @@ STRINGS = {
     "sec_story": ("Her story", "അമ്മയുടെ ജീവിതകഥ"), "sec_family": ("Her family", "അമ്മയുടെ കുടുംബം"),
     "sec_life": ("Her life", "അമ്മയുടെ ജീവിതം"), "sec_gallery": ("Photographs and videos", "ചിത്രങ്ങളും വീഡിയോകളും"),
     "sec_visit": ("Visit and remember", "സന്ദർശിക്കാം, ഓർക്കാം"),
+    "dock_story": ("Story", "കഥ"), "dock_family": ("Family", "കുടുംബം"), "dock_visit": ("Visit", "സന്ദർശനം"),
     "dock_candle": ("Candle", "തിരി"), "dock_life": ("Life", "ജീവിതം"), "dock_photos": ("Photos", "ചിത്രങ്ങൾ"), "dock_contact": ("Contact", "ബന്ധപ്പെടുക"),
     "candle_lead": ("Strike a match and leave a light for her.", "തീപ്പെട്ടിക്കോൽ ഉരച്ച് അമ്മയ്ക്കായി ഒരു തിരി തെളിക്കൂ."),
     "candle_note": ("A candle stays lit for up to {hours} hours. The wall shows up to {max} candles; the oldest are retired first.",
@@ -29,7 +33,7 @@ STRINGS = {
     "st_idle": ("Your candle is not lit yet.", "നിങ്ങളുടെ തിരി ഇതുവരെ തെളിച്ചിട്ടില്ല."),
     "st_prep": ("Preparing the candle…", "തിരി ഒരുക്കുന്നു…"), "st_match": ("Striking a match…", "തീപ്പെട്ടിക്കോൽ ഉരയ്ക്കുന്നു…"),
     "st_done": ("Your candle is burning. Rest in peace.", "നിങ്ങളുടെ തിരി കത്തുന്നു. നിത്യശാന്തി നേരുന്നു."),
-    "st_rate": ("A candle was lit from this device a moment ago. Please try again in a few minutes.", "ഈ ഉപകരണത്തിൽ നിന്ന് ഇപ്പോൾ തന്നെ ഒരു തിരി തെളിച്ചു. കുറച്ചു മിനിറ്റിനു ശേഷം വീണ്ടും ശ്രമിക്കുക."),
+    "st_rate": ("A candle was lit from this network a moment ago. Please try again in a few minutes.", "ഈ നെറ്റ്‌വർക്കിൽ നിന്ന് ഇപ്പോൾ തന്നെ ഒരു തിരി തെളിച്ചു. കുറച്ചു മിനിറ്റിനു ശേഷം വീണ്ടും ശ്രമിക്കുക."),
     "st_fail": ("The candle could not be lit and nothing was saved. Please try again.", "തിരി തെളിക്കാനായില്ല, ഒന്നും സേവ് ചെയ്തിട്ടില്ല. വീണ്ടും ശ്രമിക്കുക."),
     "wall_empty": ("No candles are burning yet.", "ഇപ്പോൾ ഒരു തിരിയും കത്തുന്നില്ല."),
     "wall_one": ("1 candle is burning", "ഒരു തിരി കത്തുന്നു"), "wall_many": ("{n} candles are burning", "{n} തിരികൾ കത്തുന്നു"),
@@ -41,7 +45,8 @@ STRINGS = {
     "footer_title": ("Forever in our hearts", "എന്നും ഞങ്ങളുടെ ഹൃദയത്തിൽ"), "family_of": ("The family of {name}", "{name} കുടുംബം"),
     "contact_btn": ("Contact us", "ഞങ്ങളെ ബന്ധപ്പെടുക"),
     "contact_note": ("This opens your email app. It is an ordinary email, not private messaging.", "ഇത് നിങ്ങളുടെ ഇമെയിൽ ആപ്പ് തുറക്കും. ഇത് സാധാരണ ഇമെയിലാണ്, സ്വകാര്യ സന്ദേശമല്ല."),
-    "privacy_line": ("No advertising, no visitor cookies and no third-party tracking scripts. Basic visit logs are kept privately for the family administrator; your language choice is saved on your device.", "പരസ്യങ്ങളോ വിസിറ്റർ കുക്കികളോ മൂന്നാം കക്ഷി ട്രാക്കിംഗ് സ്ക്രിപ്റ്റുകളോ ഇല്ല. കുടുംബ അഡ്മിനിസ്ട്രേറ്ററുടെ ആവശ്യത്തിനായി അടിസ്ഥാന സന്ദർശന വിവരങ്ങൾ സ്വകാര്യമായി സൂക്ഷിക്കുന്നു; നിങ്ങളുടെ ഭാഷാ തിരഞ്ഞെടുപ്പ് നിങ്ങളുടെ ഉപകരണത്തിൽ സേവ് ചെയ്യുന്നു."),
+    "privacy_line": ("No advertising, no visitor cookies and no third-party tracking scripts. Basic visit logs are kept privately for the family administrator; your language choice is saved on your device.",
+                     "പരസ്യങ്ങളോ വിസിറ്റർ കുക്കികളോ മൂന്നാം കക്ഷി ട്രാക്കിംഗ് സ്ക്രിപ്റ്റുകളോ ഇല്ല. കുടുംബ അഡ്മിനിസ്ട്രേറ്ററുടെ ആവശ്യത്തിനായി അടിസ്ഥാന സന്ദർശന വിവരങ്ങൾ സ്വകാര്യമായി സൂക്ഷിക്കുന്നു; നിങ്ങളുടെ ഭാഷാ തിരഞ്ഞെടുപ്പ് നിങ്ങളുടെ ഉപകരണത്തിൽ സേവ് ചെയ്യുന്നു."),
     "ownership": ("Photographs and words on this page belong to the family.", "ഈ പേജിലെ ചിത്രങ്ങളും വാക്കുകളും കുടുംബത്തിന്റേതാണ്."),
     "rights": ("All rights reserved.", "എല്ലാ അവകാശങ്ങളും നിക്ഷിപ്തം."), "admin_link": ("Admin", "അഡ്മിൻ"),
 }
@@ -127,8 +132,14 @@ def _id(v):
     return v if isinstance(v, str) and re.fullmatch(r"[a-f0-9]{8}", v) else _uid()
 
 
-def _lst(v, n):
-    return [x for x in v[:n] if isinstance(x, dict)] if isinstance(v, list) else []
+def _lst(v, n, label):
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        raise ValueError(f"Invalid {label} list.")
+    if len(v) > n:
+        raise ValueError(f"At most {n} {label} are allowed.")
+    return [x for x in v if isinstance(x, dict)]
 
 
 def _media(con, v, kind):
@@ -144,20 +155,27 @@ def _identity(d, con):
 
 
 def _story(d, con):
-    return {"bio": _b(d.get("bio"), 4000), "chapters": [{"id": _id(c.get("id")), "title": _b(c.get("title"), 60), "text": _b(c.get("text"), 3000)} for c in _lst(d.get("chapters"), 8)]}
+    items = _lst(d.get("chapters"), LIMITS["chapters"], "chapters")
+    return {"bio": _b(d.get("bio"), 4000), "chapters": [{"id": _id(c.get("id")), "title": _b(c.get("title"), 60), "text": _b(c.get("text"), 3000)} for c in items]}
 
 
 def _family(d, con):
-    return {"family": [{"id": _id(c.get("id")), "role": _b(c.get("role"), 60), "name": _s(c.get("name"), 80), "photo": _media(con, c.get("photo"), "image")} for c in _lst(d.get("family"), 20)]}
+    items = _lst(d.get("family"), LIMITS["family"], "family members")
+    return {"family": [{"id": _id(c.get("id")), "role": _b(c.get("role"), 60), "name": _s(c.get("name"), 80), "photo": _media(con, c.get("photo"), "image")} for c in items]}
 
 
 def _life(d, con):
     out = []
-    for c in _lst(d.get("events"), 40):
+    for c in _lst(d.get("events"), LIMITS["events"], "timeline events"):
         single = _media(con, c.get("photo"), "image")
-        raw_list = c.get("photos") if isinstance(c.get("photos"), list) else []
+        raw_list = c.get("photos")
+        if raw_list is not None and not isinstance(raw_list, list):
+            raise ValueError("Invalid event photos list.")
+        raw_list = raw_list or []
+        if len(raw_list) > LIMITS["event_photos"]:
+            raise ValueError(f"At most {LIMITS['event_photos']} photos per timeline event are allowed.")
         photos = []
-        for p in raw_list[:30]:
+        for p in raw_list:
             mp = _media(con, p, "image")
             if mp and mp not in photos:
                 photos.append(mp)
@@ -178,7 +196,8 @@ def _life(d, con):
 
 def _gallery(d, con):
     v = d.get("video") if isinstance(d.get("video"), dict) else {}
-    return {"gallery": [{"id": _id(c.get("id")), "media": _media(con, c.get("media"), "image"), "caption": _b(c.get("caption"), 120)} for c in _lst(d.get("gallery"), 60)],
+    items = _lst(d.get("gallery"), LIMITS["gallery"], "gallery photographs")
+    return {"gallery": [{"id": _id(c.get("id")), "media": _media(con, c.get("media"), "image"), "caption": _b(c.get("caption"), 120)} for c in items],
             "video": {"media": _media(con, v.get("media"), "video"), "caption": _b(v.get("caption"), 120)}}
 
 
@@ -197,11 +216,14 @@ def _candle(d, con):
 
 def _layout(d, con):
     seen, out = set(), []
-    for x in _lst(d.get("layout"), 12):
+    for x in _lst(d.get("layout"), 12, "layout sections"):
         k = x.get("key")
         if k in SECTION_KEYS and k not in seen:
+            on_val = x.get("on")
+            if not isinstance(on_val, bool):
+                raise ValueError("Section visibility must be true or false.")
             seen.add(k)
-            out.append({"key": k, "on": bool(x.get("on"))})
+            out.append({"key": k, "on": on_val})
     return {"layout": out + [{"key": k, "on": True} for k in SECTION_KEYS if k not in seen]}
 
 
@@ -216,23 +238,48 @@ def media_refs(site):
     return {i for i in ids if i}
 
 
-def save_section(con, name, data):
-    if name == "strings":
-        over = {}
-        for k, v in (data.get("strings") or {}).items() if isinstance(data, dict) else []:
-            if k in STRINGS and isinstance(v, dict):
-                en, ml = _s(v.get("en"), 400), _s(v.get("ml"), 400)
-                if (en and en != STRINGS[k][0]) or (ml and ml != STRINGS[k][1]):
-                    over[k] = {"en": en, "ml": ml}
-        _put(con, "strings", over)
-        return {}
-    if name not in SECTIONS or not isinstance(data, dict):
+def save_section(con, name, data, retries=3):
+    if name != "strings" and name not in SECTIONS:
         raise ValueError("Unknown section.")
-    site = get_site(con)
-    upd = SECTIONS[name](data, con)
-    site.update(upd)
-    _put(con, "site", site)
-    return upd
+    if not isinstance(data, dict):
+        raise ValueError("Invalid section data.")
+
+    for attempt in range(retries):
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            if name == "strings":
+                over = {}
+                for k, v in (data.get("strings") or {}).items():
+                    if k in STRINGS and isinstance(v, dict):
+                        en, ml = _s(v.get("en"), 400), _s(v.get("ml"), 400)
+                        if (en and en != STRINGS[k][0]) or (ml and ml != STRINGS[k][1]):
+                            over[k] = {"en": en, "ml": ml}
+                _put(con, "strings", over)
+                con.execute("COMMIT")
+                g.pop("strings", None)
+                return {}
+            site = get_site(con)
+            upd = SECTIONS[name](data, con)
+            site.update(upd)
+            _put(con, "site", site)
+            con.execute("COMMIT")
+            g.pop("site", None)
+            return upd
+        except sqlite3.OperationalError as e:
+            try:
+                con.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            if ("locked" in str(e).lower() or "busy" in str(e).lower()) and attempt < retries - 1:
+                time.sleep(0.05 * (2 ** attempt))
+                continue
+            raise
+        except Exception:
+            try:
+                con.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
 
 
 # ---------- helpers used by templates ----------

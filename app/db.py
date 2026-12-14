@@ -11,9 +11,10 @@ CREATE TABLE IF NOT EXISTS candles(id INTEGER PRIMARY KEY AUTOINCREMENT, name TE
 CREATE INDEX IF NOT EXISTS candles_active ON candles(active, created_at, id);
 CREATE TABLE IF NOT EXISTS admin_sessions(token_hash TEXT PRIMARY KEY, csrf TEXT NOT NULL, created_at REAL NOT NULL, last_seen REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, event TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS visitor_logs(id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, ip_address TEXT NOT NULL, user_agent TEXT NOT NULL, source TEXT NOT NULL);
-PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS visitor_logs(id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL,
+  ip_address TEXT NOT NULL, user_agent TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT '');
 """
+
 
 def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -30,8 +31,14 @@ def connect(path):
 
 def init_db(path):
     con = connect(path)
-    con.executescript(SCHEMA)
-    con.close()
+    try:
+        con.executescript(SCHEMA)
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(visitor_logs)").fetchall()}
+        if "created_at" not in cols:
+            con.execute("ALTER TABLE visitor_logs ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
+        con.execute("CREATE INDEX IF NOT EXISTS visitor_logs_created ON visitor_logs(created_at)")
+    finally:
+        con.close()
 
 
 def db():

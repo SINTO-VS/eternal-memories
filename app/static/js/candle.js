@@ -14,7 +14,7 @@ function syncCanvas(){
 syncCanvas();
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cl=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)),ez=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2,lerp=(a,b,t)=>a+(b-a)*t;
-let lit=false,cer=null,sparks=[],smoke=[],last=0,vis=true,busy=false,saved=null;
+let lit=false,cer=null,sparks=[],smoke=[],last=0,vis=true,busy=false;
 
 function flame(x,y,s,t,k,halo){
  if(s<=.01)return;
@@ -141,7 +141,7 @@ async function light() {
   try {
     const r = await fetch("/api/candles", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ name: $("#nmIn").value.trim().slice(0, 50) }) });
     if (!r.ok) { const e = new Error("http"); e.code = r.status; throw e; }
-    saved = await r.json();
+    await r.json();
   } catch (e) {
     busy = false; btn.disabled = false; btn.removeAttribute("aria-busy");
     setSt(e && e.code === 429 ? "st_rate" : "st_fail"); return;

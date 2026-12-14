@@ -22,12 +22,16 @@ def ip_key():
 
 
 class Limiter:
-    """In-memory sliding window. Resets on restart (run a single gunicorn worker, see README)."""
+    """Thread-safe in-memory sliding window with bounded eviction. Resets on restart (single worker)."""
+    MAX_KEYS = 5000
+
     def __init__(self):
         self.h, self.lock = {}, threading.Lock()
 
-    def _hits(self, key, window):
-        now = time.time()
+    def _hits(self, key, window, now):
+        if window <= 0:
+            self.h.pop(key, None)
+            return []
         v = [t for t in self.h.get(key, []) if now - t < window]
         if v:
             self.h[key] = v
@@ -35,16 +39,50 @@ class Limiter:
             self.h.pop(key, None)
         return v
 
-    def blocked(self, key, limit, window):
+    def _evict_if_needed(self, window, now):
+        if len(self.h) < self.MAX_KEYS:
+            return
+        for k in list(self.h):
+            self._hits(k, window, now)
+        while len(self.h) >= self.MAX_KEYS:
+            oldest = min(self.h, key=lambda k: self.h[k][-1])
+            self.h.pop(oldest, None)
+
+    def try_acquire(self, key, limit, window):
+        """Atomically checks whether the caller is under the limit and records an attempt."""
+        now = time.time()
         with self.lock:
-            if len(self.h) > 5000:
-                self.h.clear()
-            return len(self._hits(key, window)) >= limit
+            if window <= 0:
+                return True
+            hits = self._hits(key, window, now)
+            if len(hits) >= limit:
+                return False
+            self._evict_if_needed(window, now)
+            self.h.setdefault(key, []).append(now)
+            return True
+
+    def refund(self, key):
+        """Undoes the latest recorded attempt when a downstream operation fails."""
+        with self.lock:
+            v = self.h.get(key)
+            if v:
+                v.pop()
+                if not v:
+                    self.h.pop(key, None)
+
+    def blocked(self, key, limit, window):
+        now = time.time()
+        with self.lock:
+            return len(self._hits(key, window, now)) >= limit
 
     def add(self, key, window):
+        now = time.time()
         with self.lock:
-            self._hits(key, window)
-            self.h.setdefault(key, []).append(time.time())
+            if window <= 0:
+                return
+            self._hits(key, window, now)
+            self._evict_if_needed(window, now)
+            self.h.setdefault(key, []).append(now)
 
     def clear(self, key):
         with self.lock:
@@ -60,7 +98,8 @@ def _hotp(key, counter):
     return f"{(struct.unpack('>I', d[o:o + 4])[0] & 0x7fffffff) % 10**6:06d}"
 
 
-_last_counter = [0]
+_last_counter = [-1]
+_totp_lock = threading.Lock()
 
 
 def totp_ok(secret_b32, code, now=None, window=1):
@@ -71,13 +110,18 @@ def totp_ok(secret_b32, code, now=None, window=1):
         key = base64.b32decode(secret_b32 + "=" * (-len(secret_b32) % 8))
     except Exception:
         return False
-    c = int((now or time.time()) // 30)
-    for off in range(-window, window + 1):
-        if hmac.compare_digest(_hotp(key, c + off), code):
-            if c + off <= _last_counter[0]:
-                return False  # a code can be used only once
-            _last_counter[0] = c + off
-            return True
+    ts = time.time() if now is None else now
+    c = int(ts // 30)
+    with _totp_lock:
+        for off in range(-window, window + 1):
+            step = c + off
+            if step < 0:
+                continue
+            if hmac.compare_digest(_hotp(key, step), code):
+                if step <= _last_counter[0]:
+                    return False  # a code can be used only once
+                _last_counter[0] = step
+                return True
     return False
 
 
