@@ -2,10 +2,13 @@
 import io
 import os
 import re
+import threading
 import time
 import uuid
 from pathlib import Path
+
 from PIL import Image, ImageOps, UnidentifiedImageError
+
 from .db import now_iso
 
 Image.MAX_IMAGE_PIXELS = 25_000_000  # decompression-bomb guard
@@ -13,11 +16,14 @@ OK_FORMATS = {"JPEG", "PNG", "WEBP"}
 NAME_RE = re.compile(r"^(t_)?[a-f0-9]{32}\.(webp|mp4|webm)$")
 _LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
 
+# Coordinates quota checks, file finalization, media GC, and consistent ZIP backups in single-worker mode.
+storage_lock = threading.RLock()
+
 
 def _dir_bytes(upload_dir):
     total = 0
     for p in Path(upload_dir).glob("*"):
-        if p.is_file() and p.name != ".gitkeep":
+        if p.is_file() and p.name != ".gitkeep" and not p.name.endswith(".part"):
             try:
                 total += p.stat().st_size
             except OSError:
@@ -55,24 +61,25 @@ def save_image(stream, con, upload_dir, max_bytes, max_total_bytes=None):
     final_l, final_s = d / f"{mid}.webp", d / f"t_{mid}.webp"
     tmp_l, tmp_s = d / f"{mid}.webp.part", d / f"t_{mid}.webp.part"
 
-    existing_bytes = _dir_bytes(d) if max_total_bytes is not None else 0
-    try:
-        large.save(tmp_l, "WEBP", quality=90, method=6)
-        small.save(tmp_s, "WEBP", quality=86, method=6)
-        size_l = tmp_l.stat().st_size
-        size_s = tmp_s.stat().st_size
-        if max_total_bytes is not None and (existing_bytes + size_l + size_s) > max_total_bytes:
-            raise ValueError("Total upload storage limit reached. Remove unused media before uploading more.")
-        os.replace(tmp_l, final_l)
-        os.replace(tmp_s, final_s)
-        con.execute(
-            "INSERT INTO media VALUES(?,?,?,?,?,?,?,?)",
-            (mid, final_l.name, final_s.name, "image", large.width, large.height, size_l, now_iso()),
-        )
-    except BaseException:
-        for p in (tmp_l, tmp_s, final_l, final_s):
-            p.unlink(missing_ok=True)
-        raise
+    with storage_lock:
+        existing_bytes = _dir_bytes(d) if max_total_bytes is not None else 0
+        try:
+            large.save(tmp_l, "WEBP", quality=90, method=6)
+            small.save(tmp_s, "WEBP", quality=86, method=6)
+            size_l = tmp_l.stat().st_size
+            size_s = tmp_s.stat().st_size
+            if max_total_bytes is not None and (existing_bytes + size_l + size_s) > max_total_bytes:
+                raise ValueError("Total upload storage limit reached. Remove unused media before uploading more.")
+            os.replace(tmp_l, final_l)
+            os.replace(tmp_s, final_s)
+            con.execute(
+                "INSERT INTO media VALUES(?,?,?,?,?,?,?,?)",
+                (mid, final_l.name, final_s.name, "image", large.width, large.height, size_l, now_iso()),
+            )
+        except BaseException:
+            for p in (tmp_l, tmp_s, final_l, final_s):
+                p.unlink(missing_ok=True)
+            raise
 
     return info(mid, final_l.name, final_s.name, "image", large.width, large.height)
 
@@ -89,29 +96,31 @@ def save_video(stream, con, upload_dir, max_bytes, max_total_bytes=None):
     d = Path(upload_dir)
     final = d / f"{mid}.{ext}"
     tmp = final.with_suffix(".part")
-    existing_bytes = _dir_bytes(d) if max_total_bytes is not None else 0
-    size = len(head)
-    try:
-        if max_total_bytes is not None and (existing_bytes + size) > max_total_bytes:
-            raise ValueError("Total upload storage limit reached. Remove unused media before uploading more.")
-        with open(tmp, "wb") as f:
-            f.write(head)
-            while True:
-                chunk = stream.read(1 << 20)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > max_bytes:
-                    raise ValueError(f"That video is larger than {max_bytes // 1048576} MB.")
-                if max_total_bytes is not None and (existing_bytes + size) > max_total_bytes:
-                    raise ValueError("Total upload storage limit reached. Remove unused media before uploading more.")
-                f.write(chunk)
-        os.replace(tmp, final)
-        con.execute("INSERT INTO media VALUES(?,?,?,?,?,?,?,?)", (mid, final.name, None, "video", None, None, size, now_iso()))
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        final.unlink(missing_ok=True)
-        raise
+
+    with storage_lock:
+        existing_bytes = _dir_bytes(d) if max_total_bytes is not None else 0
+        size = len(head)
+        try:
+            if max_total_bytes is not None and (existing_bytes + size) > max_total_bytes:
+                raise ValueError("Total upload storage limit reached. Remove unused media before uploading more.")
+            with open(tmp, "wb") as f:
+                f.write(head)
+                while True:
+                    chunk = stream.read(1 << 20)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise ValueError(f"That video is larger than {max_bytes // 1048576} MB.")
+                    if max_total_bytes is not None and (existing_bytes + size) > max_total_bytes:
+                        raise ValueError("Total upload storage limit reached. Remove unused media before uploading more.")
+                    f.write(chunk)
+            os.replace(tmp, final)
+            con.execute("INSERT INTO media VALUES(?,?,?,?,?,?,?,?)", (mid, final.name, None, "video", None, None, size, now_iso()))
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            final.unlink(missing_ok=True)
+            raise
     return info(mid, final.name, None, "video", None, None)
 
 
@@ -125,26 +134,27 @@ def all_media(con):
 
 def gc_media(con, upload_dir, referenced):
     """Delete unreferenced media rows and unregistered orphan files older than one hour."""
-    now_ts = time.time()
-    cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts - 3600))
-    d = Path(upload_dir)
-    for r in con.execute("SELECT * FROM media WHERE created_at<?", (cutoff,)).fetchall():
-        if r["id"] not in referenced:
-            for name in (r["filename"], r["thumb"]):
-                if name:
-                    (d / name).unlink(missing_ok=True)
-            con.execute("DELETE FROM media WHERE id=?", (r["id"],))
-    known = set()
-    for r in con.execute("SELECT filename, thumb FROM media").fetchall():
-        if r["filename"]:
-            known.add(r["filename"])
-        if r["thumb"]:
-            known.add(r["thumb"])
-    for p in d.glob("*"):
-        if not p.is_file() or p.name == ".gitkeep" or p.name in known:
-            continue
-        try:
-            if now_ts - p.stat().st_mtime > 3600:
-                p.unlink(missing_ok=True)
-        except OSError:
-            pass
+    with storage_lock:
+        now_ts = time.time()
+        cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts - 3600))
+        d = Path(upload_dir)
+        for r in con.execute("SELECT * FROM media WHERE created_at<?", (cutoff,)).fetchall():
+            if r["id"] not in referenced:
+                for name in (r["filename"], r["thumb"]):
+                    if name:
+                        (d / name).unlink(missing_ok=True)
+                con.execute("DELETE FROM media WHERE id=?", (r["id"],))
+        known = set()
+        for r in con.execute("SELECT filename, thumb FROM media").fetchall():
+            if r["filename"]:
+                known.add(r["filename"])
+            if r["thumb"]:
+                known.add(r["thumb"])
+        for p in d.glob("*"):
+            if not p.is_file() or p.name == ".gitkeep" or p.name.endswith(".part") or p.name in known:
+                continue
+            try:
+                if now_ts - p.stat().st_mtime > 3600:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass

@@ -2,7 +2,8 @@
 import re
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 from flask import current_app, has_app_context
 
 _CTRL = re.compile(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
@@ -18,7 +19,7 @@ def _iso(dt):
 
 def cleanup(con, now=None):
     """Retire expired candles and delete inactive names one day after expiry (writes only when needed)."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     iso = _iso(now)
     cutoff = _iso(now - timedelta(days=1))
     try:
@@ -36,7 +37,7 @@ def cleanup(con, now=None):
 
 
 def active(con):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cleanup(con, now)
     now_s = _iso(now)
     if has_app_context():
@@ -54,7 +55,7 @@ def light(con, name, cap, hours, retries=3):
     for attempt in range(retries):
         try:
             con.execute("BEGIN IMMEDIATE")
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             iso = _iso(now)
             min_created = _iso(now - timedelta(hours=max(1, int(hours))))
             con.execute("UPDATE candles SET active=0 WHERE active=1 AND (expires_at<=? OR created_at<=?)", (iso, min_created))

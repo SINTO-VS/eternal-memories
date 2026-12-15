@@ -1,16 +1,20 @@
+import base64
 import io
 import re
+import secrets
 import sqlite3
 import tempfile
 import threading
+import time
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
-from app import auth, candles, content, create_app, db as dbm, media
+from app import auth, candles, content, create_app, media, public
+from app import db as dbm
 from app.config import ConfigError, load_config
 
 PW = "correct horse battery"
@@ -20,8 +24,16 @@ def make_app(tmp_path, **extra):
     auth.login_limiter.h.clear()
     auth.candle_limiter.h.clear()
     auth._last_counter[0] = -1
-    cfg = {"APP_ENV": "testing", "SECRET_KEY": "x" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": PW,
-           "DATABASE_PATH": str(tmp_path / "t.db"), "UPLOAD_DIR": str(tmp_path / "up"), "CANDLE_COOLDOWN_MINUTES": "0", "MAX_ACTIVE_CANDLES": "5"}
+    cfg = {
+        "APP_ENV": "testing",
+        "SECRET_KEY": "x" * 40,
+        "ADMIN_USERNAME": "owner",
+        "ADMIN_PASSWORD": PW,
+        "DATABASE_PATH": str(tmp_path / "t.db"),
+        "UPLOAD_DIR": str(tmp_path / "up"),
+        "CANDLE_COOLDOWN_MINUTES": "0",
+        "MAX_ACTIVE_CANDLES": "5",
+    }
     cfg.update(extra)
     return create_app(cfg)
 
@@ -56,7 +68,12 @@ def png(w=40, h=30, color=(200, 30, 30)):
 
 
 def upload(c, data, name="a.png", kind="image", token=None):
-    return c.post("/admin/upload", data={"file": (io.BytesIO(data), name), "kind": kind}, headers={"X-CSRF-Token": token or csrf(c)}, content_type="multipart/form-data")
+    return c.post(
+        "/admin/upload",
+        data={"file": (io.BytesIO(data), name), "kind": kind},
+        headers={"X-CSRF-Token": token or csrf(c)},
+        content_type="multipart/form-data",
+    )
 
 
 def test_public_page_and_security_headers(client):
@@ -295,13 +312,16 @@ def test_errors_do_not_leak_details(app, client):
 def test_production_refuses_weak_settings():
     with pytest.raises(ConfigError):
         load_config({"APP_ENV": "production", "SECRET_KEY": "short", "ADMIN_USERNAME": "a", "ADMIN_PASSWORD": "pw"})
-    ok = load_config({"APP_ENV": "production", "SECRET_KEY": "k" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
+    with pytest.raises(ConfigError):
+        load_config({"APP_ENV": "production", "SECRET_KEY": "k" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
+    with pytest.raises(ConfigError):
+        load_config({"APP_ENV": "production", "SECRET_KEY": "abcd" * 10, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
+    ok = load_config({"APP_ENV": "production", "SECRET_KEY": secrets.token_hex(32), "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
     assert ok["SECURE_COOKIES"] is True and ok["ADMIN_PW_HASH"].startswith(("scrypt:", "pbkdf2:"))
     assert "a-long-strong-pass" not in ok["ADMIN_PW_HASH"]
 
 
 def test_totp_rfc6238_vector_and_replay():
-    import base64
     auth._last_counter[0] = -1
     secret = base64.b32encode(b"12345678901234567890").decode().rstrip("=")
     assert auth.totp_ok(secret, "287082", now=59)          # RFC 6238 test vector (T=59)
@@ -310,7 +330,6 @@ def test_totp_rfc6238_vector_and_replay():
 
 
 def test_totp_required_at_login(tmp_path):
-    import base64
     secret = base64.b32encode(b"12345678901234567890").decode().rstrip("=")
     c = make_app(tmp_path, ADMIN_TOTP_SECRET=secret).test_client()
     assert login(c).status_code == 401                      # password alone is not enough
@@ -318,9 +337,10 @@ def test_totp_required_at_login(tmp_path):
 
 
 def test_invalid_app_env_is_rejected():
+    strong_key = secrets.token_hex(32)
     with pytest.raises(ConfigError):
-        load_config({"APP_ENV": "prod", "SECRET_KEY": "k" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
-    ok = load_config({"APP_ENV": "production", "COOKIE_SECURE": "0", "SECRET_KEY": "k" * 40, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
+        load_config({"APP_ENV": "prod", "SECRET_KEY": strong_key, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
+    ok = load_config({"APP_ENV": "production", "COOKIE_SECURE": "0", "SECRET_KEY": strong_key, "ADMIN_USERNAME": "owner", "ADMIN_PASSWORD": "a-long-strong-pass"})
     assert ok["SECURE_COOKIES"] is True
 
 
@@ -418,7 +438,6 @@ def test_limiter_evicts_without_clearing_all_and_is_atomic(monkeypatch):
 
 
 def test_totp_time_zero_and_concurrent_replay():
-    import base64
     raw = b"12345678901234567890"
     secret = base64.b32encode(raw).decode().rstrip("=")
     auth._last_counter[0] = -1
@@ -461,7 +480,7 @@ def test_concurrent_section_saves_do_not_overwrite(app):
             with app.app_context():
                 barrier.wait()
                 content.save_section(con, section, payload)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             errors.append(e)
         finally:
             con.close()
@@ -549,7 +568,7 @@ def test_public_accessibility_and_candle_retention_boundary(client, app):
 
     assert client.post("/api/candles", json={"name": "BoundaryGuest"}, headers={"Origin": "http://localhost"}).status_code == 201
     con = sqlite3.connect(app.config["DATABASE_PATH"])
-    one_hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    one_hour_ago = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     con.execute("UPDATE candles SET expires_at=?", (one_hour_ago,))
     con.commit()
     con.close()
@@ -558,7 +577,7 @@ def test_public_accessibility_and_candle_retention_boundary(client, app):
     row = con.execute("SELECT active FROM candles").fetchone()
     assert row is not None and row[0] == 0  # retired, kept for 24h after expiry
 
-    over_day_ago = (datetime.now(timezone.utc) - timedelta(hours=25)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    over_day_ago = (datetime.now(UTC) - timedelta(hours=25)).strftime("%Y-%m-%dT%H:%M:%SZ")
     con.execute("UPDATE candles SET expires_at=?", (over_day_ago,))
     con.commit()
     con.close()
@@ -566,3 +585,253 @@ def test_public_accessibility_and_candle_retention_boundary(client, app):
     con = sqlite3.connect(app.config["DATABASE_PATH"])
     assert con.execute("SELECT COUNT(*) FROM candles").fetchone()[0] == 0
     con.close()
+
+
+def test_unknown_length_chunked_body_limit_on_candles(client):
+    oversized = b'{"name":"' + (b"a" * 5000) + b'"}'
+    r1 = client.post(
+        "/api/candles",
+        data=b"",
+        content_type="application/json",
+        headers={"Origin": "http://localhost"},
+        environ_overrides={"CONTENT_LENGTH": "", "wsgi.input": io.BytesIO(oversized)},
+    )
+    assert r1.status_code == 413
+
+    small = b'{"name":"ChunkedOk"}'
+    r2 = client.post(
+        "/api/candles",
+        data=b"",
+        content_type="application/json",
+        headers={"Origin": "http://localhost"},
+        environ_overrides={"CONTENT_LENGTH": "", "wsgi.input": io.BytesIO(small)},
+    )
+    assert r2.status_code == 201 and r2.get_json()["name"] == "ChunkedOk"
+
+
+def test_totp_persists_across_restart_and_wrong_password_keeps_otp(tmp_path):
+    raw = b"12345678901234567890"
+    secret = base64.b32encode(raw).decode().rstrip("=")
+    app1 = make_app(tmp_path, ADMIN_TOTP_SECRET=secret)
+    c1 = app1.test_client()
+    code = auth._hotp(raw, int(time.time() // 30))
+
+    def login_otp(c_obj, pw, otp):
+        tok = re.search(r'name="t" value="([^"]+)"', c_obj.get("/admin/login").get_data(as_text=True)).group(1)
+        return c_obj.post("/admin/login", data={"t": tok, "username": "owner", "password": pw, "code": otp})
+
+    # Wrong password must not consume a valid OTP
+    assert login_otp(c1, "wrong-password", code).status_code == 401
+    assert login_otp(c1, PW, code).status_code == 302
+
+    # Simulated restart: new app instance + reset memory counter, same SQLite DB
+    app2 = make_app(tmp_path, ADMIN_TOTP_SECRET=secret)
+    c2 = app2.test_client()
+    assert login_otp(c2, PW, code).status_code == 401
+
+
+def test_concurrent_uploads_respect_storage_quota(tmp_path):
+    app = make_app(tmp_path)
+    img_buf = io.BytesIO()
+    Image.effect_noise((200, 200), 90).convert("RGB").save(img_buf, "PNG")
+    noisy_png = img_buf.getvalue()
+
+    probe_dir = tmp_path / "probe"
+    probe_dir.mkdir()
+    probe_db = str(tmp_path / "probe.db")
+    dbm.init_db(probe_db)
+    probe_con = dbm.connect(probe_db)
+    try:
+        media.save_image(io.BytesIO(noisy_png), probe_con, str(probe_dir), 5 * 1024 * 1024)
+    finally:
+        probe_con.close()
+    one_size = media._dir_bytes(probe_dir)
+    quota = int(one_size * 1.5)
+
+    barrier = threading.Barrier(4)
+    ok_count, err_count = [], []
+    lock = threading.Lock()
+
+    def worker():
+        con = dbm.connect(app.config["DATABASE_PATH"])
+        try:
+            barrier.wait()
+            media.save_image(io.BytesIO(noisy_png), con, app.config["UPLOAD_DIR"], 5 * 1024 * 1024, max_total_bytes=quota)
+            with lock:
+                ok_count.append(1)
+        except ValueError:
+            with lock:
+                err_count.append(1)
+        finally:
+            con.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(ok_count) == 1 and len(err_count) == 3
+    assert media._dir_bytes(app.config["UPLOAD_DIR"]) <= quota
+
+
+def test_backup_consistent_under_concurrent_save_and_gc(client, app):
+    login(client)
+    tok = csrf(client)
+    info = upload(client, png(), token=tok).get_json()
+    assert save(client, "identity", {"name": "Sync", "portrait": info["id"]}, token=tok).status_code == 200
+    con = sqlite3.connect(app.config["DATABASE_PATH"])
+    con.execute("UPDATE media SET created_at='2000-01-01T00:00:00Z'")
+    con.commit()
+    con.close()
+
+    c_backup = app.test_client()
+    login(c_backup)
+    tok_backup = csrf(c_backup)
+
+    c_save = app.test_client()
+    login(c_save)
+    tok_save = csrf(c_save)
+
+    barrier = threading.Barrier(2)
+    backup_bytes, errors = [], []
+
+    def run_backup():
+        try:
+            barrier.wait()
+            r = c_backup.post("/admin/backup", data={"csrf": tok_backup})
+            assert r.status_code == 200
+            backup_bytes.append(r.data)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    def run_unreference():
+        try:
+            barrier.wait()
+            r = save(c_save, "identity", {"name": "Sync", "portrait": ""}, token=tok_save)
+            assert r.status_code == 200
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    t1 = threading.Thread(target=run_backup)
+    t2 = threading.Thread(target=run_unreference)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert not errors and len(backup_bytes) == 1
+
+    z = zipfile.ZipFile(io.BytesIO(backup_bytes[0]))
+    names = set(z.namelist())
+    restored = Path(app.config["UPLOAD_DIR"]).parent / "consistency.db"
+    restored.write_bytes(z.read("memorial.db"))
+    rcon = sqlite3.connect(restored)
+    media_rows = rcon.execute("SELECT filename, thumb FROM media").fetchall()
+    rcon.close()
+    for fname, thumb in media_rows:
+        assert ("uploads/" + fname) in names
+        if thumb:
+            assert ("uploads/" + thumb) in names
+
+
+def test_visitor_dedup_hard_cap_and_startup_prune(tmp_path, monkeypatch):
+    monkeypatch.setattr(public, "_MAX_DEDUP_KEYS", 3)
+    app2 = make_app(tmp_path, TRUSTED_PROXIES="1", VISITOR_LOG_RETENTION_DAYS="90")
+    c2 = app2.test_client()
+    for i in range(5):
+        assert c2.get("/", headers={"X-Forwarded-For": f"198.51.100.{i + 1}", "User-Agent": "Mozilla/5.0"}).status_code == 200
+    assert len(app2.extensions["visit_state"]["dedup"]) <= 3
+
+    con = sqlite3.connect(app2.config["DATABASE_PATH"])
+    con.execute(
+        "INSERT INTO visitor_logs(timestamp, ip_address, user_agent, source, created_at) VALUES(?,?,?,?,?)",
+        ("01 Jan 2000, 12:00:00 AM", "198.51.100.99", "Mozilla/5.0", "Direct Link", "2000-01-01T00:00:00Z"),
+    )
+    con.commit()
+    con.close()
+    dbm.init_db(app2.config["DATABASE_PATH"], retention_days=90)
+    con = sqlite3.connect(app2.config["DATABASE_PATH"])
+    old = con.execute("SELECT COUNT(*) FROM visitor_logs WHERE ip_address='198.51.100.99'").fetchone()[0]
+    con.close()
+    assert old == 0
+
+
+def test_no_js_certificate_deck_progressive_enhancement(client):
+    html = client.get("/").get_data(as_text=True)
+    assert re.search(r"<html\b[^>]*\bclass=[\"'][^\"']*\bjs\b", html) is None
+
+    css_resp = client.get("/static/css/site.css")
+    assert css_resp.status_code == 200
+    css = css_resp.get_data(as_text=True)
+    assert re.search(r"(?m)^\.cstack-deck\s*\{[^}]*display:\s*grid", css)
+    assert re.search(r"(?m)^\.cstack-bar\s*\{[^}]*display:\s*none", css)
+    assert re.search(r"html\.js\s+\.cstack-card\s*\{[^}]*position:\s*absolute", css)
+    assert re.search(r"html\.js\s+\.cstack-bar\s*\{[^}]*display:\s*flex", css)
+
+
+def test_video_quota_cleanup_and_malformed_body_headers(client, app):
+    login(client)
+    tok = csrf(client)
+    app.config["MAX_UPLOAD_TOTAL_BYTES"] = 100
+    mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 500
+    r = upload(client, mp4, "quota.mp4", "video", tok)
+    assert r.status_code == 400
+    assert list(Path(app.config["UPLOAD_DIR"]).glob("*.mp4*")) == []
+    assert list(Path(app.config["UPLOAD_DIR"]).glob("*.part")) == []
+
+    h = {"Origin": "http://localhost"}
+    r_bad_cl = client.post(
+        "/api/candles",
+        data=b"{}",
+        content_type="application/json",
+        headers=h,
+        environ_overrides={"CONTENT_LENGTH": "not-a-number"},
+    )
+    assert r_bad_cl.status_code == 400
+
+    r_neg_cl = client.post(
+        "/api/candles",
+        data=b"{}",
+        content_type="application/json",
+        headers=h,
+        environ_overrides={"CONTENT_LENGTH": "-5"},
+    )
+    assert r_neg_cl.status_code == 400
+
+    oversized = b'{"name":"' + (b"a" * 5000) + b'"}'
+    r_te = client.post(
+        "/api/candles",
+        data=b"",
+        content_type="application/json",
+        headers=h,
+        environ_overrides={
+            "CONTENT_LENGTH": "10",
+            "HTTP_TRANSFER_ENCODING": "chunked",
+            "wsgi.input": io.BytesIO(oversized),
+        },
+    )
+    assert r_te.status_code == 413
+
+
+def test_visitor_log_time_throttled_pruning(tmp_path):
+    app2 = make_app(tmp_path, TRUSTED_PROXIES="1", VISITOR_LOG_RETENTION_DAYS="30")
+    c2 = app2.test_client()
+    assert c2.get("/", headers={"X-Forwarded-For": "198.51.100.1", "User-Agent": "Mozilla/5.0"}).status_code == 200
+
+    con = sqlite3.connect(app2.config["DATABASE_PATH"])
+    con.execute(
+        "INSERT INTO visitor_logs(timestamp, ip_address, user_agent, source, created_at) VALUES(?,?,?,?,?)",
+        ("01 Jan 2000, 12:00:00 AM", "198.51.100.200", "Mozilla/5.0", "Direct Link", "2000-01-01T00:00:00Z"),
+    )
+    con.commit()
+    con.close()
+
+    # Simulate more than 1 hour elapsed with fewer than 50 visits
+    app2.extensions["visit_state"]["last_prune"] = 0.0
+    assert c2.get("/", headers={"X-Forwarded-For": "198.51.100.2", "User-Agent": "Mozilla/5.0"}).status_code == 200
+
+    con = sqlite3.connect(app2.config["DATABASE_PATH"])
+    expired = con.execute("SELECT COUNT(*) FROM visitor_logs WHERE ip_address='198.51.100.200'").fetchone()[0]
+    fresh = con.execute("SELECT COUNT(*) FROM visitor_logs WHERE ip_address='198.51.100.2'").fetchone()[0]
+    con.close()
+    assert expired == 0 and fresh == 1

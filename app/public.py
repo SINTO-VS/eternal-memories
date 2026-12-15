@@ -1,23 +1,36 @@
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
-from datetime import datetime, timezone, timedelta
-from flask import Blueprint, render_template, request, jsonify, abort, current_app, send_from_directory, Response
-from . import content, candles
-from .db import db, now_iso
-from .auth import ip_key, candle_limiter
+
+from flask import (
+    Blueprint,
+    Response,
+    abort,
+    current_app,
+    jsonify,
+    render_template,
+    request,
+    send_from_directory,
+)
+
+from . import candles, content
+from .auth import candle_limiter, ip_key
+from .db import db, now_iso, prune_visitor_logs
 from .media import NAME_RE
 
 bp = Blueprint("public", __name__)
 _warned = [False]
 IST = timezone(timedelta(hours=5, minutes=30))
 _DEDUP_SEC = 60
+_MAX_DEDUP_KEYS = 5000
+_PRUNE_INTERVAL_SEC = 3600
 
 
 def _visit_state():
     st = current_app.extensions.get("visit_state")
     if st is None:
-        st = {"lock": threading.Lock(), "dedup": {}, "count": 0}
+        st = {"lock": threading.Lock(), "dedup": {}, "count": 0, "last_prune": 0.0}
         current_app.extensions["visit_state"] = st
     return st
 
@@ -44,7 +57,7 @@ def _safe_ref_origin(raw_ref):
 
 
 def log_visit():
-    """Logs human visitors (both QR-tagged and Direct) into SQLite with dedup and retention."""
+    """Logs human visitors (both QR-tagged and Direct) into SQLite with bounded dedup and retention."""
     try:
         ua = (request.headers.get("User-Agent") or "").strip()
         if not ua:
@@ -67,13 +80,18 @@ def log_visit():
             dkey = (ip, source)
             if now_ts - dedup.get(dkey, 0) < _DEDUP_SEC:
                 return
-            if len(dedup) > 5000:
+            if len(dedup) >= _MAX_DEDUP_KEYS:
                 cutoff_ts = now_ts - _DEDUP_SEC
-                st["dedup"] = {k: t for k, t in dedup.items() if t > cutoff_ts}
-                dedup = st["dedup"]
+                dedup = {k: t for k, t in dedup.items() if t > cutoff_ts}
+                while len(dedup) >= _MAX_DEDUP_KEYS:
+                    oldest = min(dedup, key=dedup.get)
+                    dedup.pop(oldest, None)
+                st["dedup"] = dedup
             dedup[dkey] = now_ts
             st["count"] += 1
-            should_prune = (st["count"] % 50 == 0)
+            if (st["count"] % 50 == 0) or (now_ts - st["last_prune"] >= _PRUNE_INTERVAL_SEC):
+                st["last_prune"] = now_ts
+                should_prune = True
 
         lang = (request.headers.get("Accept-Language") or "").split(",")[0].strip()[:20]
         ref = _safe_ref_origin((request.headers.get("Referer") or "").strip())
@@ -87,12 +105,7 @@ def log_visit():
             (now_ist, ip, full_ua, source, created_utc),
         )
         if should_prune:
-            days = current_app.config.get("VISITOR_LOG_RETENTION_DAYS", 90)
-            age_cut = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            con.execute("DELETE FROM visitor_logs WHERE created_at != '' AND created_at < ?", (age_cut,))
-            con.execute(
-                "DELETE FROM visitor_logs WHERE id <= (SELECT id FROM visitor_logs ORDER BY id DESC LIMIT 1 OFFSET 50000)"
-            )
+            prune_visitor_logs(con, current_app.config.get("VISITOR_LOG_RETENTION_DAYS", 90))
     except Exception:
         current_app.logger.exception("Visitor logging failed")
 

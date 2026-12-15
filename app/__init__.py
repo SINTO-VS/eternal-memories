@@ -1,10 +1,13 @@
+import io
 import logging
 from pathlib import Path
-from flask import Flask, request, jsonify, render_template, abort
+
+from flask import Flask, abort, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
-from .config import load_config
+
 from . import db as dbm
+from .config import load_config
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; "
        "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; manifest-src 'self'")
@@ -21,9 +24,9 @@ def create_app(overrides=None):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=n, x_proto=n, x_host=n)
     Path(cfg["UPLOAD_DIR"]).mkdir(parents=True, exist_ok=True)
     Path(cfg["DATABASE_PATH"]).parent.mkdir(parents=True, exist_ok=True)
-    dbm.init_db(cfg["DATABASE_PATH"])
+    dbm.init_db(cfg["DATABASE_PATH"], cfg["VISITOR_LOG_RETENTION_DAYS"])
     app.teardown_appcontext(dbm.close_db)
-    from . import public, admin, content
+    from . import admin, content, public
     content.register(app)
     app.register_blueprint(public.bp)
     app.register_blueprint(admin.bp)
@@ -42,12 +45,34 @@ def create_app(overrides=None):
             limit = 512 * 1024
         else:
             limit = 16 * 1024
-        cl = request.content_length
-        if cl is not None and cl > limit:
-            abort(413)
-        if cl is None and request.headers.get("Transfer-Encoding"):
-            if len(request.get_data()) > limit:
+        raw_cl = (request.environ.get("CONTENT_LENGTH") or "").strip()
+        has_te = bool(request.environ.get("HTTP_TRANSFER_ENCODING"))
+        if raw_cl and not has_te:
+            try:
+                cl = int(raw_cl)
+            except ValueError:
+                abort(400)
+            if cl < 0:
+                abort(400)
+            if cl > limit:
                 abort(413)
+            return
+        # Unknown-length / chunked WSGI body (even when Transfer-Encoding was stripped by the WSGI server)
+        stream = request.environ.get("wsgi.input")
+        if stream is None:
+            return
+        buf = bytearray()
+        while len(buf) <= limit:
+            chunk = stream.read(limit + 1 - len(buf))
+            if not chunk:
+                break
+            buf.extend(chunk)
+        if len(buf) > limit:
+            abort(413)
+        raw = bytes(buf)
+        request.environ["wsgi.input"] = io.BytesIO(raw)
+        request.environ["CONTENT_LENGTH"] = str(len(raw))
+        request.environ.pop("HTTP_TRANSFER_ENCODING", None)
 
     @app.after_request
     def headers(resp):

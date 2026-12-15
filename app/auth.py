@@ -4,13 +4,16 @@ import hashlib
 import hmac
 import re
 import secrets
+import sqlite3
 import struct
 import threading
 import time
 from functools import wraps
-from flask import request, g, abort, redirect, jsonify, current_app
-from itsdangerous import URLSafeTimedSerializer, BadData
+
+from flask import abort, current_app, g, has_app_context, jsonify, redirect, request
+from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash
+
 from .db import db
 
 COOKIE = "em_admin"
@@ -102,36 +105,87 @@ _last_counter = [-1]
 _totp_lock = threading.Lock()
 
 
-def totp_ok(secret_b32, code, now=None, window=1):
+def _match_totp_step(secret_b32, code, now=None, window=1):
+    """Read-only TOTP verification: returns the matched time-step without consuming it."""
     code = re.sub(r"\s", "", code or "")
     if not (code.isdigit() and len(code) == 6):
-        return False
+        return None
     try:
         key = base64.b32decode(secret_b32 + "=" * (-len(secret_b32) % 8))
-    except Exception:
-        return False
+    except (ValueError, TypeError):
+        return None
     ts = time.time() if now is None else now
     c = int(ts // 30)
+    matched = None
+    for off in range(-window, window + 1):
+        step = c + off
+        if step < 0:
+            continue
+        if hmac.compare_digest(_hotp(key, step), code) and matched is None:
+            matched = step
+    return matched
+
+
+def _consume_totp_step(step, retries=3):
+    """Atomically rejects replayed TOTP steps and persists the latest accepted step in SQLite."""
+    if not has_app_context():
+        with _totp_lock:
+            if step <= _last_counter[0]:
+                return False
+            _last_counter[0] = step
+            return True
+    con = db()
     with _totp_lock:
-        for off in range(-window, window + 1):
-            step = c + off
-            if step < 0:
-                continue
-            if hmac.compare_digest(_hotp(key, step), code):
-                if step <= _last_counter[0]:
-                    return False  # a code can be used only once
-                _last_counter[0] = step
+        for attempt in range(retries):
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                row = con.execute("SELECT last_counter FROM totp_state WHERE id=1").fetchone()
+                last_c = row["last_counter"] if row else -1
+                if step <= last_c:
+                    con.execute("ROLLBACK")
+                    return False
+                con.execute(
+                    "INSERT INTO totp_state(id, last_counter) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET last_counter=excluded.last_counter",
+                    (step,),
+                )
+                con.execute("COMMIT")
                 return True
+            except sqlite3.OperationalError as e:
+                try:
+                    con.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                if ("locked" in str(e).lower() or "busy" in str(e).lower()) and attempt < retries - 1:
+                    time.sleep(0.05 * (2 ** attempt))
+                    continue
+                raise
+            except Exception:
+                try:
+                    con.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise
     return False
 
 
+def totp_ok(secret_b32, code, now=None, window=1):
+    step = _match_totp_step(secret_b32, code, now=now, window=window)
+    if step is None:
+        return False
+    return _consume_totp_step(step)
+
+
 def check_credentials(username, password, code):
-    """Always does the same work whether or not the username is right (no timing hints)."""
+    """Checks username and password in constant time and only consumes a TOTP code if both are valid."""
     cfg = current_app.config
     user_ok = hmac.compare_digest((username or "").encode(), cfg["ADMIN_USERNAME"].encode())
     pw_ok = check_password_hash(cfg["ADMIN_PW_HASH"], password or "")
-    otp_ok = totp_ok(cfg["TOTP_SECRET"], code) if cfg["TOTP_SECRET"] else True
-    return user_ok and pw_ok and otp_ok
+    if not cfg["TOTP_SECRET"]:
+        return user_ok and pw_ok
+    step = _match_totp_step(cfg["TOTP_SECRET"], code)
+    if not (user_ok and pw_ok and step is not None):
+        return False
+    return _consume_totp_step(step)
 
 
 def _login_serializer():

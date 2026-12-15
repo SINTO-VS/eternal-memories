@@ -1,8 +1,11 @@
 """Settings come from the .env file (or real environment variables). Never commit .env."""
+import math
 import os
 import secrets
+from collections import Counter
 from pathlib import Path
-from werkzeug.security import generate_password_hash, check_password_hash
+
+from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE = Path(__file__).resolve().parent.parent
 ALLOWED_ENVS = {"development", "production", "testing"}
@@ -11,6 +14,18 @@ WEAK = {"", "change-me", "changeme", "password", "admin", "admin123", "replace-m
 
 class ConfigError(RuntimeError):
     pass
+
+
+def _is_weak_secret(s):
+    if len(s) < 32 or s.lower() in WEAK or len(set(s)) < 12:
+        return True
+    n = len(s)
+    for period in range(1, min(17, n)):
+        if s == (s[:period] * ((n // period) + 1))[:n]:
+            return True
+    counts = Counter(s)
+    entropy_bits = -sum((c / n) * math.log2(c / n) for c in counts.values()) * n
+    return entropy_bits < 128.0
 
 
 def _read_env_file(path):
@@ -58,12 +73,12 @@ def load_config(overrides=None):
         else:
             try:
                 check_password_hash(pwh, "")
-            except Exception:
+            except (ValueError, TypeError, IndexError):
                 problems.append("ADMIN_PASSWORD_HASH is malformed and cannot be parsed by Werkzeug")
 
     if prod:
-        if len(secret) < 32 or secret.lower() in WEAK:
-            problems.append("SECRET_KEY must be a random string of at least 32 characters")
+        if _is_weak_secret(secret):
+            problems.append('SECRET_KEY must be a high-entropy random secret of at least 32 characters (run: python -c "import secrets; print(secrets.token_hex(32))")')
         if len(user) < 3:
             problems.append("ADMIN_USERNAME must be at least 3 characters")
         if not pwh and (len(pw) < 12 or pw.lower() in WEAK):

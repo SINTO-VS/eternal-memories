@@ -4,9 +4,12 @@ import re
 import secrets
 import sqlite3
 import time
-from flask import g
-from markupsafe import Markup, escape
+from datetime import UTC
 from urllib.parse import quote
+
+from flask import g
+from markupsafe import Markup
+
 from .db import db, now_iso
 
 SECTION_KEYS = ["story", "family", "candle", "life", "gallery", "visit"]
@@ -136,7 +139,7 @@ def _lst(v, n, label):
     if v is None:
         return []
     if not isinstance(v, list):
-        raise ValueError(f"Invalid {label} list.")
+        raise ValueError(f"Invalid {label} list.")  # noqa: TRY004
     if len(v) > n:
         raise ValueError(f"At most {n} {label} are allowed.")
     return [x for x in v if isinstance(x, dict)]
@@ -242,7 +245,7 @@ def save_section(con, name, data, retries=3):
     if name != "strings" and name not in SECTIONS:
         raise ValueError("Unknown section.")
     if not isinstance(data, dict):
-        raise ValueError("Invalid section data.")
+        raise ValueError("Invalid section data.")  # noqa: TRY004
 
     for attempt in range(retries):
         try:
@@ -285,7 +288,9 @@ def save_section(con, name, data, retries=3):
 # ---------- helpers used by templates ----------
 def T(key, **fmt):
     s = get_strings()[key]
-    return Markup(f'<span data-l="en">{escape(_fill(s["en"], fmt))}</span><span data-l="ml">{escape(_fill(s["ml"] or s["en"], fmt))}</span>')
+    return Markup('<span data-l="en">{0}</span><span data-l="ml">{1}</span>').format(
+        _fill(s["en"], fmt), _fill(s["ml"] or s["en"], fmt)
+    )
 
 
 def _fill(t, fmt):
@@ -296,13 +301,13 @@ def _fill(t, fmt):
 
 def L(b):
     en, ml = b.get("en", ""), b.get("ml", "")
-    return Markup(f'<span data-l="en">{escape(en or ml)}</span><span data-l="ml">{escape(ml or en)}</span>')
+    return Markup('<span data-l="en">{0}</span><span data-l="ml">{1}</span>').format(en or ml, ml or en)
 
 
 def A(attr, key, **fmt):
     s = get_strings()[key]
     en, ml = _fill(s["en"], fmt), _fill(s["ml"] or s["en"], fmt)
-    return Markup(f' data-a="{attr}" data-en="{escape(en)}" data-ml="{escape(ml)}" {attr}="{escape(en)}"')
+    return Markup(' data-a="{0}" data-en="{1}" data-ml="{2}" {0}="{1}"').format(attr, en, ml)
 
 
 def media_map():
@@ -337,5 +342,5 @@ def view(site, cfg):
 
 
 def register(app):
-    from datetime import datetime, timezone
-    app.jinja_env.globals.update(T=T, L=L, A=A, has=has, M=lambda i: media_map().get(i), year=lambda: datetime.now(timezone.utc).year)
+    from datetime import datetime
+    app.jinja_env.globals.update(T=T, L=L, A=A, has=has, M=lambda i: media_map().get(i), year=lambda: datetime.now(UTC).year)

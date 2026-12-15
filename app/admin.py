@@ -3,12 +3,24 @@ import sqlite3
 import tempfile
 import time
 import zipfile
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 from pathlib import Path
-from flask import Blueprint, render_template, request, jsonify, abort, current_app, redirect, g, send_file
+
+from flask import (
+    Blueprint,
+    abort,
+    current_app,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+)
+
 from . import auth, candles, content, media
-from .db import db, audit
 from .auth import admin_required, csrf_required
+from .db import audit, db, prune_visitor_logs
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -76,15 +88,22 @@ def dashboard():
 @csrf_required
 def save(section):
     con = db()
-    try:
-        upd = content.save_section(con, section, request.get_json(silent=True))
-    except ValueError as e:
-        return jsonify(error=str(e)), 400
-    if section != "strings":
+    payload = request.get_json(silent=True)
+    if section == "strings":
         try:
-            media.gc_media(con, current_app.config["UPLOAD_DIR"], content.media_refs(content.get_site(con)))
-        except Exception:
-            current_app.logger.exception("Media cleanup failed after save")
+            upd = content.save_section(con, section, payload)
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+    else:
+        with media.storage_lock:
+            try:
+                upd = content.save_section(con, section, payload)
+            except ValueError as e:
+                return jsonify(error=str(e)), 400
+            try:
+                media.gc_media(con, current_app.config["UPLOAD_DIR"], content.media_refs(content.get_site(con)))
+            except Exception:
+                current_app.logger.exception("Media cleanup failed after save")
     audit("saved " + section)
     return jsonify(ok=True, updated=upd)
 
@@ -123,28 +142,28 @@ def backup():
     cfg = current_app.config
     audit("downloaded backup")
     db().commit()
-    snap = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-    snap_path = snap.name
-    snap.close()
-    out = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024)
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as snap:
+        snap_path = snap.name
+    out = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024)  # noqa: SIM115
     try:
-        src, dst = None, None
-        try:
-            src = sqlite3.connect(cfg["DATABASE_PATH"])
-            dst = sqlite3.connect(snap_path)
-            src.backup(dst)
-            dst.execute("DELETE FROM admin_sessions")  # never export login sessions
-            dst.commit()
-        finally:
-            if dst is not None:
-                dst.close()
-            if src is not None:
-                src.close()
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(snap_path, "memorial.db")
-            for p in sorted(Path(cfg["UPLOAD_DIR"]).glob("*")):
-                if p.is_file() and p.name != ".gitkeep" and not p.name.endswith(".part"):
-                    z.write(p, "uploads/" + p.name)
+        with media.storage_lock:
+            src, dst = None, None
+            try:
+                src = sqlite3.connect(cfg["DATABASE_PATH"])
+                dst = sqlite3.connect(snap_path)
+                src.backup(dst)
+                dst.execute("DELETE FROM admin_sessions")  # never export login sessions
+                dst.commit()
+            finally:
+                if dst is not None:
+                    dst.close()
+                if src is not None:
+                    src.close()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+                z.write(snap_path, "memorial.db")
+                for p in sorted(Path(cfg["UPLOAD_DIR"]).glob("*")):
+                    if p.is_file() and p.name != ".gitkeep" and not p.name.endswith(".part"):
+                        z.write(p, "uploads/" + p.name)
     except BaseException:
         out.close()
         raise
@@ -170,8 +189,8 @@ def parse_ua(ua_str):
                 part = u.split("Build/")[0].split(";")[-1].strip()
                 if part:
                     dev = f"Android ({part})"
-            except Exception:
-                pass
+            except (ValueError, IndexError):
+                dev = "Android"
     elif "windows" in ul:
         dev = "Windows PC"
     elif "macintosh" in ul or "mac os" in ul:
@@ -207,8 +226,7 @@ def parse_ua(ua_str):
 def visitors():
     con = db()
     days = current_app.config.get("VISITOR_LOG_RETENTION_DAYS", 90)
-    age_cut = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    con.execute("DELETE FROM visitor_logs WHERE created_at != '' AND created_at < ?", (age_cut,))
+    prune_visitor_logs(con, days)
 
     flt = request.args.get("filter", "all").lower()
     if flt not in ("all", "qr", "direct"):

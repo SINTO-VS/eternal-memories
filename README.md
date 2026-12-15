@@ -108,21 +108,21 @@ your-domain.example {
 ```
 
 * Set `APP_ENV=production`, configure the exact `TRUSTED_PROXIES` hop count, and run `chmod 600 .env`.
-* Use **one worker** (`-w 1`): login lockouts, candle cooldowns, and TOTP replay state live in process memory.
+* Use **one worker** (`-w 1`): login lockouts and candle cooldowns live in process memory. TOTP replay protection is persisted in SQLite and remains effective across app restarts.
 * **Backups:** Go to **Admin → Backup and activity → Download backup** to export a ZIP (`memorial.db` with `admin_sessions` stripped, plus `uploads/`). Treat backup ZIPs as sensitive administrative data because they include visitor logs and family media. To restore, stop the app, replace `data/memorial.db` and `uploads/`, and restart.
 
 ## 7. Security Controls & Honest Limitations
 
 ### Implemented
-* **Auth & sessions:** Constant-time username check, Werkzeug password hashing, optional RFC 6238 TOTP with thread-safe replay lock, atomic per-IP lockout with bounded key eviction, SHA-256 hashed server-side sessions in SQLite (30-min idle / 12-hour absolute), `HttpOnly; SameSite=Strict; Secure; Path=/admin` cookies.
-* **CSRF, origin & body limits:** Per-session CSRF tokens on admin `POST` routes; `Sec-Fetch-Site` and scheme+host `Origin` verification on `/api/candles`; per-route body size limits (4 KB on `/api/candles`, 16 KB on login/misc, 512 KB on content saves).
+* **Auth & sessions:** Constant-time username check, Werkzeug password hashing, optional RFC 6238 TOTP with replay counters persisted transactionally in SQLite, atomic per-IP lockout with bounded key eviction, SHA-256 hashed server-side sessions in SQLite (30-min idle / 12-hour absolute), `HttpOnly; SameSite=Strict; Secure; Path=/admin` cookies. Production startup checks that `SECRET_KEY` has high entropy and at least 32 characters.
+* **CSRF, origin & body limits:** Per-session CSRF tokens on admin `POST` routes; `Sec-Fetch-Site` and scheme+host `Origin` verification on `/api/candles`; per-route body size limits (4 KB on `/api/candles`, 16 KB on login/misc, 512 KB on content saves). Limits also cover chunked or unknown-length WSGI request bodies.
 * **Headers, CSP & encoding:** Strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'`), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, COOP/CORP, `Cache-Control: no-store` on `/admin` and `/api`, HSTS over HTTPS; Jinja2 auto-escaping and `textContent` DOM rendering.
-* **Upload hardening:** JPEG/PNG/WebP allow-list, explicit pixel-count decompression-bomb check before decoding, full Pillow re-encoding to WebP (strips EXIF/GPS), atomic temp-file writes with DB-failure rollback, total upload storage quota (`MAX_UPLOAD_TOTAL_MB`), and orphan-file cleanup.
-* **Accessibility & progressive enhancement:** Skip-to-main-content link, accessible lightbox dialog title with focus trap, `inert`/`tabindex` management on hidden certificate cards, `prefers-reduced-motion` support, and visible content even if JavaScript fails to load.
+* **Upload hardening:** JPEG/PNG/WebP allow-list, explicit pixel-count decompression-bomb check before decoding, full Pillow re-encoding to WebP (strips EXIF/GPS), atomic temp-file writes with DB-failure rollback, total upload storage quota (`MAX_UPLOAD_TOTAL_MB`), and orphan-file cleanup. A shared `storage_lock` coordinates quota checks, media garbage collection, and consistent ZIP backups.
+* **Accessibility & progressive enhancement:** Skip-to-main-content link, accessible lightbox dialog title with focus trap, `inert`/`tabindex` management on hidden certificate cards, `prefers-reduced-motion` support, and visible content even if JavaScript fails to load. Certificate decks render as a grid without JavaScript; scripting adds the interactive deck controls.
 
 ### Known Limitations
-* Startup credential checks enforce minimum lengths and block common placeholders; they do not compute full password entropy.
-* In-memory rate limits and TOTP replay state reset on process restart (single-worker model).
+* Production startup checks estimate `SECRET_KEY` entropy and block short, repetitive, or low-entropy values; they do not validate the entropy of administrator passwords. The strength of a supplied `ADMIN_PASSWORD_HASH` still depends on operator discipline.
+* Login lockout counters and candle cooldowns are in memory and reset on process restart (single-worker model). TOTP replay counters are stored durably in SQLite.
 * Admin-only video uploads are validated by MP4/WebM header signature and size cap rather than full server-side transcoding.
 * DDoS mitigation, TLS termination, OS patching, and infrastructure access logs depend on the hosting provider.
 * Automated tests verify backend and template security regressions; this project has not undergone an independent third-party penetration test.
@@ -134,18 +134,18 @@ pip install -r requirements-dev.txt
 pytest -v
 ```
 
-The test suite contains **42 automated tests** (also executed automatically via GitHub Actions on push/PR) covering authentication, TOTP replay concurrency, atomic rate limiting, CSRF, XSS escaping, security headers, config range validation, request body limits, upload validation and rollback, storage quota, concurrent section saves, candle FIFO/expiry boundaries, `ProxyFix` visitor logging, backup failure cleanup, and accessibility markup.
+The test suite contains **50 pytest tests** (also executed automatically via GitHub Actions on push/PR). CI runs `ruff`, `bandit`, `pip-audit`, and `pytest`. Coverage includes authentication, durable TOTP replay, atomic rate limiting, CSRF, XSS escaping, security headers, config and `SECRET_KEY` validation, fixed and chunked/unknown-length request body limits, upload validation and rollback, storage quota and locking, concurrent section saves, candle FIFO/expiry boundaries, `ProxyFix` visitor logging, backup/GC consistency, and no-JavaScript certificate grid rendering.
 
 ## 9. Project Structure
 
 ```text
-.github/workflows/ci.yml  GitHub Actions CI (syntax check + 42 pytest tests)
+.github/workflows/ci.yml  GitHub Actions CI (ruff, bandit, pip-audit, pytest; 50 tests)
 app/                      Flask application (config, auth, db, candles, media, content, routes)
 app/templates/            Public memorial page, admin login/dashboard/visitors, and error page
 app/static/               CSS, vanilla JS, SVG favicon, and locally bundled WOFF2 fonts
 docs/threat-model.md      Architecture, trust boundaries, and threat model
 scripts/                  Helper scripts (make_hash.py, totp_setup.py)
-tests/                    Automated pytest suite (42 tests)
+tests/                    Automated pytest suite (50 tests)
 data/                     SQLite database directory (memorial.db is git-ignored)
 uploads/                  Uploaded media directory (media files are git-ignored)
 .env.example              Environment configuration template (never commit .env)
