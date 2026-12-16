@@ -26,6 +26,15 @@ For full trust-boundary analysis and security trade-offs, see [`docs/threat-mode
 
 ## 2. Local Setup
 
+Clone the repository and enter its directory:
+
+```bash
+git clone https://github.com/SINTO-VS/eternal-memories.git
+cd eternal-memories
+```
+
+Install the production/server dependencies from `requirements.txt`. On Windows, use `py` in place of `python` if needed.
+
 ```bash
 python -m venv .venv
 # Linux / macOS:
@@ -91,6 +100,8 @@ Every section saves atomically inside a SQLite `BEGIN IMMEDIATE` transaction and
 
 ## 6. Deployment & Backups
 
+The same `requirements.txt` installs the production server dependencies, including Gunicorn. Configure production values in `.env` before starting the server.
+
 Run a single threaded Gunicorn worker behind a reverse proxy with HTTPS:
 
 ```bash
@@ -129,23 +140,25 @@ your-domain.example {
 
 ## 8. Running Tests
 
+Install the development and test dependencies (this also installs `requirements.txt`), then run the suite:
+
 ```bash
 pip install -r requirements-dev.txt
 pytest -v
 ```
 
-The test suite contains **58 pytest cases** (also executed automatically via GitHub Actions on push/PR). CI runs `ruff`, `bandit`, `pip-audit` for runtime and development requirements, and pytest with coverage. Coverage includes authentication, durable TOTP replay and Base32 validation, atomic rate limiting, CSRF, XSS escaping, security headers, config and `SECRET_KEY` validation, fixed and chunked/unknown-length request body limits, upload validation and rollback, stale `.part` cleanup and quota accounting, concurrent section saves, candle FIFO retirement and expiry, legacy visitor-log migration and pruning, sanitized visitor logging, backup/GC consistency, end-to-end backup restore, and no-JavaScript certificate grid rendering.
+The test suite contains **59 pytest cases** (also executed automatically via GitHub Actions on push/PR). CI runs `ruff`, `bandit`, `pip-audit` for runtime and development requirements, and pytest with coverage. Coverage includes authentication, durable TOTP replay and Base32 validation, minimum TOTP secret length, atomic rate limiting, CSRF, XSS escaping, security headers, config and `SECRET_KEY` validation, fixed and chunked/unknown-length request body limits, upload validation and rollback, stale `.part` cleanup and quota accounting, concurrent section saves, candle FIFO retirement and expiry, legacy visitor-log migration and pruning, sanitized visitor logging, backup/GC consistency, end-to-end backup restore, and no-JavaScript certificate grid rendering.
 
 ## 9. Project Structure
 
 ```text
-.github/workflows/ci.yml  GitHub Actions CI (ruff, bandit, pip-audit, pytest coverage; 58 cases)
+.github/workflows/ci.yml  GitHub Actions CI (ruff, bandit, pip-audit, pytest coverage; 59 cases)
 app/                      Flask application (config, auth, db, candles, media, content, routes)
 app/templates/            Public memorial page, admin login/dashboard/visitors, and error page
 app/static/               CSS, vanilla JS, SVG favicon, and locally bundled WOFF2 fonts
 docs/threat-model.md      Architecture, trust boundaries, and threat model
 scripts/                  Helper scripts (make_hash.py, totp_setup.py)
-tests/                    Automated pytest suite (58 cases)
+tests/                    Automated pytest suite (59 cases)
 data/                     SQLite database directory (memorial.db is git-ignored)
 uploads/                  Uploaded media directory (media files are git-ignored)
 .env.example              Environment configuration template (never commit .env)
@@ -155,3 +168,7 @@ requirements.txt          Production dependencies
 requirements-dev.txt      Development and testing dependencies
 run.py                    Application entry point
 ```
+
+## License
+
+Released under the [MIT License](LICENSE). You may use, modify, and redistribute the software under its terms; retain the copyright and permission notice in copies or substantial portions.

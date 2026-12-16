@@ -15,6 +15,7 @@ import pytest
 from PIL import Image
 
 from app import auth, candles, content, create_app, media, public
+from app import config as app_config
 from app import db as dbm
 from app.config import ConfigError, load_config
 
@@ -879,6 +880,12 @@ def test_part_file_quota_and_stale_cleanup(tmp_path):
 def test_invalid_totp_secret_rejected():
     with pytest.raises(ConfigError, match="ADMIN_TOTP_SECRET.*Base32"):
         load_config({"APP_ENV": "testing", "ADMIN_TOTP_SECRET": "not-base32!!!"})
+
+
+def test_short_totp_secret_rejected_during_app_creation(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_config, "BASE", tmp_path)
+    with pytest.raises(ConfigError, match="ADMIN_TOTP_SECRET.*20 bytes"):
+        make_app(tmp_path, ADMIN_TOTP_SECRET="AAAAAAAA")
 
 
 @pytest.mark.parametrize("strings", [["bad"], "bad"])

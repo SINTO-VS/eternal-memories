@@ -70,10 +70,12 @@ def load_config(overrides=None):
     totp_secret = get("ADMIN_TOTP_SECRET").replace(" ", "").upper()
     if totp_secret:
         try:
-            if not base64.b32decode(totp_secret, casefold=True):
-                raise binascii.Error("empty Base32 value")
+            decoded_totp_secret = base64.b32decode(totp_secret, casefold=True)
         except (binascii.Error, ValueError):
-            problems.append("ADMIN_TOTP_SECRET must be valid, non-empty Base32")
+            problems.append("ADMIN_TOTP_SECRET must be valid Base32 encoding of at least 20 bytes")
+        else:
+            if len(decoded_totp_secret) < 20:
+                problems.append("ADMIN_TOTP_SECRET must decode to at least 20 bytes")
 
     if pwh:
         parts = pwh.split("$")
