@@ -6,6 +6,19 @@ A mobile-first bilingual memorial web application built with Python, Flask, SQLi
 
 No advertising, no visitor cookies, and no external CDN or third-party scripts (all fonts are bundled locally).
 
+Eternal Memories is intended for families who want a small, self-hosted place to remember a loved one. This repository contains the application source and sample configuration; it does not include the hosted site's private content or data.
+
+### Features
+
+- Bilingual public memorial page (English and Malayalam) with family-editable stories, timeline, gallery, and video.
+- Shared candle wall with configurable limits, lifetime, and rate limiting.
+- Admin dashboard with authentication, optional TOTP, CSRF protection, media uploads, visitor activity, and ZIP backups.
+- Local fonts and static assets; no third-party analytics, advertising, or CDN dependencies.
+
+### Technology
+
+Python 3.12, Flask, SQLite, Pillow, Gunicorn, and vanilla HTML, CSS, and JavaScript.
+
 ## 1. Architecture Overview
 
 ```text
@@ -33,20 +46,37 @@ git clone https://github.com/SINTO-VS/eternal-memories.git
 cd eternal-memories
 ```
 
+Alternatively, choose **Code → Download ZIP** on GitHub, extract the archive, and open a terminal in the extracted `eternal-memories` folder. The source ZIP intentionally omits the production `.env`, SQLite database, uploaded media and family photographs, and local Python virtual environment. These files are private or machine-specific; a downloaded copy is a clean local instance and does not contain the hosted site's content.
+
+### Requirements
+
+- Python 3.12 and `pip`.
+- Git for cloning, or an archive utility for the GitHub source ZIP.
+- A local folder writable by the app for its SQLite database and uploads.
+
 Install the production/server dependencies from `requirements.txt`. On Windows, use `py` in place of `python` if needed.
+
+#### Windows PowerShell
 
 ```bash
 python -m venv .venv
-# Linux / macOS:
-source .venv/bin/activate
-# Windows (PowerShell):
 .\.venv\Scripts\Activate.ps1
-
-pip install -r requirements.txt
-cp .env.example .env          # Windows CMD: copy .env.example .env
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-Edit `.env` and set at least:
+If PowerShell blocks activation, use `.\.venv\Scripts\python.exe` directly, for example `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` or `.\.venv\Scripts\python.exe run.py`.
+
+#### Linux and macOS
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
+```
+
+Edit your local `.env` and set at least:
 
 | Setting | Description |
 | :--- | :--- |
@@ -140,11 +170,15 @@ your-domain.example {
 
 ## 8. Running Tests
 
-Install the development and test dependencies (this also installs `requirements.txt`), then run the suite:
+Install the development and test dependencies. `requirements-dev.txt` includes `-r requirements.txt`, so this installs both runtime and development requirements; then run the checks:
 
 ```bash
-pip install -r requirements-dev.txt
-pytest -v
+python -m pip install -r requirements-dev.txt
+ruff check app tests
+bandit -r app -ll -q
+pip-audit -r requirements.txt
+pip-audit -r requirements-dev.txt
+pytest -q --cov=app --cov-report=term-missing
 ```
 
 The test suite contains **59 pytest cases** (also executed automatically via GitHub Actions on push/PR). CI runs `ruff`, `bandit`, `pip-audit` for runtime and development requirements, and pytest with coverage. Coverage includes authentication, durable TOTP replay and Base32 validation, minimum TOTP secret length, atomic rate limiting, CSRF, XSS escaping, security headers, config and `SECRET_KEY` validation, fixed and chunked/unknown-length request body limits, upload validation and rollback, stale `.part` cleanup and quota accounting, concurrent section saves, candle FIFO retirement and expiry, legacy visitor-log migration and pruning, sanitized visitor logging, backup/GC consistency, end-to-end backup restore, and no-JavaScript certificate grid rendering.
@@ -171,4 +205,4 @@ run.py                    Application entry point
 
 ## License
 
-Released under the [MIT License](LICENSE). You may use, modify, and redistribute the software under its terms; retain the copyright and permission notice in copies or substantial portions.
+The application is released under the [MIT License](LICENSE). Bundled third-party fonts retain their own licenses in the corresponding files under `app/static/fonts/`; those assets are not covered solely by the root MIT license. Review the applicable font license before redistributing those files.
