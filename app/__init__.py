@@ -23,6 +23,8 @@ def create_app(overrides=None):
         n = cfg["TRUSTED_PROXIES"]
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=n, x_proto=n, x_host=n)
     Path(cfg["UPLOAD_DIR"]).mkdir(parents=True, exist_ok=True)
+    from .media import cleanup_stale_parts
+    cleanup_stale_parts(cfg["UPLOAD_DIR"])
     Path(cfg["DATABASE_PATH"]).parent.mkdir(parents=True, exist_ok=True)
     dbm.init_db(cfg["DATABASE_PATH"], cfg["VISITOR_LOG_RETENTION_DAYS"])
     app.teardown_appcontext(dbm.close_db)

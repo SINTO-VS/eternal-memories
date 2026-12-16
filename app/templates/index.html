@@ -89,7 +89,7 @@
  <h2 class="rv">{{ T('footer_title') }}</h2>
  {% if site.name %}<p class="sf rv">{{ T('family_of', name=site.name) }}</p>{% endif %}
  {% if v.email %}<a class="btn rv" id="contact" href="mailto:{{ v.email }}">{{ T('contact_btn') }}</a><p class="fine">{{ T('contact_note') }}</p>{% endif %}
- <p class="fine">{{ T('privacy_line') }}</p>
+ <p class="fine">{{ T('privacy_line', days=cfg['VISITOR_LOG_RETENTION_DAYS']) }}</p>
  <p class="fine">{{ T('ownership') }}</p>
  <p class="fine">&copy; {{ year() }} {{ T('rights') }}</p>
  <p class="fine"><a class="adminl" href="/admin/">{{ T('admin_link') }}</a></p>

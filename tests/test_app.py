@@ -1,5 +1,6 @@
 import base64
 import io
+import os
 import re
 import secrets
 import sqlite3
@@ -7,7 +8,7 @@ import tempfile
 import threading
 import time
 import zipfile
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -835,3 +836,94 @@ def test_visitor_log_time_throttled_pruning(tmp_path):
     fresh = con.execute("SELECT COUNT(*) FROM visitor_logs WHERE ip_address='198.51.100.2'").fetchone()[0]
     con.close()
     assert expired == 0 and fresh == 1
+
+
+def test_legacy_visitor_schema_migrates_and_prunes(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    con = sqlite3.connect(db_path)
+    con.execute("CREATE TABLE visitor_logs(id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, ip_address TEXT NOT NULL, user_agent TEXT NOT NULL, source TEXT NOT NULL)")
+    recent_ist = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).strftime("%d %b %Y, %I:%M:%S %p")
+    con.executemany("INSERT INTO visitor_logs(timestamp,ip_address,user_agent,source) VALUES(?,?,?,?)", [
+        ("01 Jan 2000, 12:00:00 AM", "198.51.100.1", "Mozilla", "Direct Link"),
+        ("not a timestamp", "198.51.100.2", "Mozilla", "Direct Link"),
+        (recent_ist, "198.51.100.3", "Mozilla", "Direct Link"),
+    ])
+    con.commit()
+    con.close()
+    dbm.init_db(str(db_path), retention_days=90)
+    con = sqlite3.connect(db_path)
+    rows = con.execute("SELECT ip_address,created_at FROM visitor_logs ORDER BY id").fetchall()
+    con.close()
+    assert len(rows) == 2
+    assert rows[0][0] == "198.51.100.2"
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rows[0][1])
+    expected = datetime.strptime(recent_ist, "%d %b %Y, %I:%M:%S %p").replace(
+        tzinfo=timezone(timedelta(hours=5, minutes=30))
+    ).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert rows[1] == ("198.51.100.3", expected)
+
+
+def test_part_file_quota_and_stale_cleanup(tmp_path):
+    upload_dir = tmp_path / "parts"
+    upload_dir.mkdir()
+    old = upload_dir / "old.part"
+    fresh = upload_dir / "fresh.part"
+    old.write_bytes(b"old bytes")
+    fresh.write_bytes(b"fresh bytes")
+    os.utime(old, (time.time() - 3601, time.time() - 3601))
+    assert media._dir_bytes(upload_dir) == len(b"old bytesfresh bytes")
+    assert media.cleanup_stale_parts(upload_dir) == 1
+    assert not old.exists() and fresh.exists()
+
+
+def test_invalid_totp_secret_rejected():
+    with pytest.raises(ConfigError, match="ADMIN_TOTP_SECRET.*Base32"):
+        load_config({"APP_ENV": "testing", "ADMIN_TOTP_SECRET": "not-base32!!!"})
+
+
+@pytest.mark.parametrize("strings", [["bad"], "bad"])
+def test_malformed_strings_payload_returns_400(client, strings):
+    login(client)
+    response = save(client, "strings", {"strings": strings})
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Invalid strings data."
+
+
+def test_referrer_credentials_are_not_logged(tmp_path):
+    app2 = make_app(tmp_path, TRUSTED_PROXIES="1")
+    client2 = app2.test_client()
+    client2.get("/", headers={"X-Forwarded-For": "198.51.100.40", "User-Agent": "Mozilla/5.0", "Referer": "https://user:pass@example.org/p"})
+    con = sqlite3.connect(app2.config["DATABASE_PATH"])
+    ua = con.execute("SELECT user_agent FROM visitor_logs").fetchone()[0]
+    con.close()
+    assert "https://example.org" in ua
+    assert "user" not in ua and "pass" not in ua and "@" not in ua
+
+
+def test_fifo_retired_candles_remain_until_privacy_expiry(client, app):
+    for n in range(6):
+        assert client.post("/api/candles", json={"name": f"fifo{n}"}, headers={"Origin": "http://localhost"}).status_code == 201
+    con = sqlite3.connect(app.config["DATABASE_PATH"])
+    rows = con.execute("SELECT name,active FROM candles ORDER BY id").fetchall()
+    con.close()
+    assert rows[0] == ("fifo0", 0)
+    assert sum(active for _, active in rows) == 5
+
+
+def test_backup_zip_restores_database_and_media(tmp_path, client, app):
+    login(client)
+    save(client, "identity", {"name": "Restore Test"})
+    uploaded = upload(client, png(), "restore.png", token=csrf(client)).get_json()
+    save(client, "identity", {"name": "Restore Test", "portrait": uploaded["id"]})
+    response = client.post("/admin/backup", data={"csrf": csrf(client)})
+    assert response.status_code == 200
+    restore_dir = tmp_path / "restored"
+    restore_dir.mkdir()
+    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+        archive.extract("memorial.db", restore_dir)
+        archive.extractall(restore_dir, [name for name in archive.namelist() if name.startswith("uploads/")])
+    restored_app = make_app(tmp_path, DATABASE_PATH=str(restore_dir / "memorial.db"), UPLOAD_DIR=str(restore_dir / "uploads"))
+    restored_client = restored_app.test_client()
+    page = restored_client.get("/").get_data(as_text=True)
+    assert "Restore Test" in page
+    assert restored_client.get(uploaded["url"]).status_code == 200

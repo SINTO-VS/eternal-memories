@@ -54,7 +54,7 @@ python run.py
 
 Open `http://127.0.0.1:5000` for the public memorial page and `http://127.0.0.1:5000/admin/` for the administrator dashboard.
 
-SQLite tables (`settings`, `media`, `candles`, `admin_sessions`, `audit`, `visitor_logs`) are created automatically on startup via `app/db.py`. In `production` mode, the app fails closed on invalid `APP_ENV`, out-of-range numeric settings, malformed `ADMIN_PASSWORD_HASH`, short/placeholder secrets or passwords, and enforces `Secure` session cookies.
+SQLite tables (`settings`, `media`, `candles`, `admin_sessions`, `audit`, `visitor_logs`) are created automatically on startup via `app/db.py`. Older `visitor_logs` tables are migrated by parsing their legacy IST timestamps into UTC retention timestamps; unparseable timestamps are assigned the current time so retention still applies. In `production` mode, the app fails closed on invalid `APP_ENV`, out-of-range numeric settings, malformed `ADMIN_PASSWORD_HASH`, invalid non-empty Base32 `ADMIN_TOTP_SECRET`, short/placeholder secrets or passwords, and enforces `Secure` session cookies.
 
 ## 3. Administrator Dashboard (`/admin/`)
 
@@ -85,7 +85,7 @@ Every section saves atomically inside a SQLite `BEGIN IMMEDIATE` transaction and
 
 ## 5. Visitor Activity Sheet (`/admin/visitors`)
 * Public homepage visits are logged privately for the family administrator to compare `QR-tagged visit` entries (`/?source=qr`) against direct links.
-* Logged fields: IST timestamp, entry source, client IP from `request.remote_addr`, User-Agent, primary language header, and referrer **origin only** (paths, query strings, and fragments are stripped).
+* Visitor logs store the client IP from `request.remote_addr`, browser User-Agent, primary browser language, referrer origin only (credentials, paths, query strings, and fragments are stripped), visit timestamp (IST display plus UTC retention timestamp), and source (QR-tagged or direct). Logs are automatically pruned after `VISITOR_LOG_RETENTION_DAYS` (90 days by default). There are no third-party analytics or ads.
 * Protections: empty and known bot User-Agents are skipped; repeat visits from the same `(IP, source)` are deduplicated for 60 seconds; records are pruned by age (`VISITOR_LOG_RETENTION_DAYS`, default 90 days) and capped at 50,000 rows.
 * **Proxy safety:** Raw `X-Forwarded-For` and `X-Real-IP` headers are never trusted directly. Set `TRUSTED_PROXIES` to the exact number of trusted reverse proxies directly in front of Flask, and never expose Flask's port directly to the public internet when `TRUSTED_PROXIES > 0`.
 
@@ -117,7 +117,7 @@ your-domain.example {
 * **Auth & sessions:** Constant-time username check, Werkzeug password hashing, optional RFC 6238 TOTP with replay counters persisted transactionally in SQLite, atomic per-IP lockout with bounded key eviction, SHA-256 hashed server-side sessions in SQLite (30-min idle / 12-hour absolute), `HttpOnly; SameSite=Strict; Secure; Path=/admin` cookies. Production startup checks that `SECRET_KEY` has high entropy and at least 32 characters.
 * **CSRF, origin & body limits:** Per-session CSRF tokens on admin `POST` routes; `Sec-Fetch-Site` and scheme+host `Origin` verification on `/api/candles`; per-route body size limits (4 KB on `/api/candles`, 16 KB on login/misc, 512 KB on content saves). Limits also cover chunked or unknown-length WSGI request bodies.
 * **Headers, CSP & encoding:** Strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'`), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, COOP/CORP, `Cache-Control: no-store` on `/admin` and `/api`, HSTS over HTTPS; Jinja2 auto-escaping and `textContent` DOM rendering.
-* **Upload hardening:** JPEG/PNG/WebP allow-list, explicit pixel-count decompression-bomb check before decoding, full Pillow re-encoding to WebP (strips EXIF/GPS), atomic temp-file writes with DB-failure rollback, total upload storage quota (`MAX_UPLOAD_TOTAL_MB`), and orphan-file cleanup. A shared `storage_lock` coordinates quota checks, media garbage collection, and consistent ZIP backups.
+* **Upload hardening:** JPEG/PNG/WebP allow-list, explicit pixel-count decompression-bomb check before decoding, full Pillow re-encoding to WebP (strips EXIF/GPS), atomic temp-file writes with DB-failure rollback, total upload storage quota (`MAX_UPLOAD_TOTAL_MB`, including incomplete `.part` files), and orphan-file cleanup. Stale `.part` files older than one hour are removed at startup and during media GC; fresh in-flight files are retained. A shared `storage_lock` coordinates quota checks, media garbage collection, and consistent ZIP backups.
 * **Accessibility & progressive enhancement:** Skip-to-main-content link, accessible lightbox dialog title with focus trap, `inert`/`tabindex` management on hidden certificate cards, `prefers-reduced-motion` support, and visible content even if JavaScript fails to load. Certificate decks render as a grid without JavaScript; scripting adds the interactive deck controls.
 
 ### Known Limitations
@@ -134,18 +134,18 @@ pip install -r requirements-dev.txt
 pytest -v
 ```
 
-The test suite contains **50 pytest tests** (also executed automatically via GitHub Actions on push/PR). CI runs `ruff`, `bandit`, `pip-audit`, and `pytest`. Coverage includes authentication, durable TOTP replay, atomic rate limiting, CSRF, XSS escaping, security headers, config and `SECRET_KEY` validation, fixed and chunked/unknown-length request body limits, upload validation and rollback, storage quota and locking, concurrent section saves, candle FIFO/expiry boundaries, `ProxyFix` visitor logging, backup/GC consistency, and no-JavaScript certificate grid rendering.
+The test suite contains **58 pytest cases** (also executed automatically via GitHub Actions on push/PR). CI runs `ruff`, `bandit`, `pip-audit` for runtime and development requirements, and pytest with coverage. Coverage includes authentication, durable TOTP replay and Base32 validation, atomic rate limiting, CSRF, XSS escaping, security headers, config and `SECRET_KEY` validation, fixed and chunked/unknown-length request body limits, upload validation and rollback, stale `.part` cleanup and quota accounting, concurrent section saves, candle FIFO retirement and expiry, legacy visitor-log migration and pruning, sanitized visitor logging, backup/GC consistency, end-to-end backup restore, and no-JavaScript certificate grid rendering.
 
 ## 9. Project Structure
 
 ```text
-.github/workflows/ci.yml  GitHub Actions CI (ruff, bandit, pip-audit, pytest; 50 tests)
+.github/workflows/ci.yml  GitHub Actions CI (ruff, bandit, pip-audit, pytest coverage; 58 cases)
 app/                      Flask application (config, auth, db, candles, media, content, routes)
 app/templates/            Public memorial page, admin login/dashboard/visitors, and error page
 app/static/               CSS, vanilla JS, SVG favicon, and locally bundled WOFF2 fonts
 docs/threat-model.md      Architecture, trust boundaries, and threat model
 scripts/                  Helper scripts (make_hash.py, totp_setup.py)
-tests/                    Automated pytest suite (50 tests)
+tests/                    Automated pytest suite (58 cases)
 data/                     SQLite database directory (memorial.db is git-ignored)
 uploads/                  Uploaded media directory (media files are git-ignored)
 .env.example              Environment configuration template (never commit .env)

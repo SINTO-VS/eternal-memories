@@ -23,12 +23,27 @@ storage_lock = threading.RLock()
 def _dir_bytes(upload_dir):
     total = 0
     for p in Path(upload_dir).glob("*"):
-        if p.is_file() and p.name != ".gitkeep" and not p.name.endswith(".part"):
+        if p.is_file() and p.name != ".gitkeep":
             try:
                 total += p.stat().st_size
             except OSError:
                 pass
     return total
+
+
+def cleanup_stale_parts(upload_dir, max_age_seconds=3600):
+    """Remove abandoned upload temp files while preserving files younger than the cutoff."""
+    cutoff = time.time() - max_age_seconds
+    removed = 0
+    with storage_lock:
+        for p in Path(upload_dir).glob("*.part"):
+            try:
+                if p.is_file() and p.stat().st_mtime < cutoff:
+                    p.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 def save_image(stream, con, upload_dir, max_bytes, max_total_bytes=None):
@@ -135,6 +150,7 @@ def all_media(con):
 def gc_media(con, upload_dir, referenced):
     """Delete unreferenced media rows and unregistered orphan files older than one hour."""
     with storage_lock:
+        cleanup_stale_parts(upload_dir)
         now_ts = time.time()
         cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts - 3600))
         d = Path(upload_dir)

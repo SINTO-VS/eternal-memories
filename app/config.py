@@ -1,4 +1,6 @@
 """Settings come from the .env file (or real environment variables). Never commit .env."""
+import base64
+import binascii
 import math
 import os
 import secrets
@@ -65,6 +67,13 @@ def load_config(overrides=None):
         raise ConfigError(f"Invalid APP_ENV '{mode}'. Use development, production, or testing.")
     prod = mode == "production"
     secret, user, pw, pwh = get("SECRET_KEY"), get("ADMIN_USERNAME"), get("ADMIN_PASSWORD"), get("ADMIN_PASSWORD_HASH")
+    totp_secret = get("ADMIN_TOTP_SECRET").replace(" ", "").upper()
+    if totp_secret:
+        try:
+            if not base64.b32decode(totp_secret, casefold=True):
+                raise binascii.Error("empty Base32 value")
+        except (binascii.Error, ValueError):
+            problems.append("ADMIN_TOTP_SECRET must be valid, non-empty Base32")
 
     if pwh:
         parts = pwh.split("$")
@@ -112,7 +121,7 @@ def load_config(overrides=None):
     rel = lambda p: str((BASE / p) if not os.path.isabs(p) else Path(p))
     return {
         "ENV": mode, "SECRET_KEY": secret, "ADMIN_USERNAME": user, "ADMIN_PW_HASH": pwh,
-        "TOTP_SECRET": get("ADMIN_TOTP_SECRET").replace(" ", "").upper(),
+        "TOTP_SECRET": totp_secret,
         "DATABASE_PATH": rel(get("DATABASE_PATH", "data/memorial.db")),
         "UPLOAD_DIR": rel(get("UPLOAD_DIR", "uploads")),
         "MAX_IMAGE_BYTES": max_image_mb * 1024 * 1024,

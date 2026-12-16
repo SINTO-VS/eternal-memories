@@ -48,8 +48,8 @@ STRINGS = {
     "footer_title": ("Forever in our hearts", "എന്നും ഞങ്ങളുടെ ഹൃദയത്തിൽ"), "family_of": ("The family of {name}", "{name} കുടുംബം"),
     "contact_btn": ("Contact us", "ഞങ്ങളെ ബന്ധപ്പെടുക"),
     "contact_note": ("This opens your email app. It is an ordinary email, not private messaging.", "ഇത് നിങ്ങളുടെ ഇമെയിൽ ആപ്പ് തുറക്കും. ഇത് സാധാരണ ഇമെയിലാണ്, സ്വകാര്യ സന്ദേശമല്ല."),
-    "privacy_line": ("No advertising, no visitor cookies and no third-party tracking scripts. Basic visit logs are kept privately for the family administrator; your language choice is saved on your device.",
-                     "പരസ്യങ്ങളോ വിസിറ്റർ കുക്കികളോ മൂന്നാം കക്ഷി ട്രാക്കിംഗ് സ്ക്രിപ്റ്റുകളോ ഇല്ല. കുടുംബ അഡ്മിനിസ്ട്രേറ്ററുടെ ആവശ്യത്തിനായി അടിസ്ഥാന സന്ദർശന വിവരങ്ങൾ സ്വകാര്യമായി സൂക്ഷിക്കുന്നു; നിങ്ങളുടെ ഭാഷാ തിരഞ്ഞെടുപ്പ് നിങ്ങളുടെ ഉപകരണത്തിൽ സേവ് ചെയ്യുന്നു."),
+    "privacy_line": ("We store your IP address, browser User-Agent, browser language, referrer origin (when provided), and visit timestamp and source (QR-tagged or direct link) in private visit logs for the family administrator. Logs are automatically pruned after {days} days (90 days by default). No third-party analytics or ads are used; your language choice is saved on your device.",
+                     "സന്ദർശന ലോഗുകളിൽ നിങ്ങളുടെ IP വിലാസം, ബ്രൗസറിന്റെ User-Agent, ബ്രൗസർ ഭാഷ, റഫററിന്റെ ഉറവിടം (ലഭ്യമെങ്കിൽ), സന്ദർശന സമയവും ഉറവിടവും (QR അല്ലെങ്കിൽ നേരിട്ടുള്ള ലിങ്ക്) കുടുംബ അഡ്മിനിസ്ട്രേറ്റർക്കായി സ്വകാര്യമായി സൂക്ഷിക്കുന്നു. ലോഗുകൾ {days} ദിവസത്തിന് ശേഷം സ്വയമേവ നീക്കം ചെയ്യും (സ്ഥിരമായി 90 ദിവസം). മൂന്നാം കക്ഷി അനലിറ്റിക്സോ പരസ്യങ്ങളോ ഉപയോഗിക്കുന്നില്ല; ഭാഷാ തിരഞ്ഞെടുപ്പ് നിങ്ങളുടെ ഉപകരണത്തിൽ സൂക്ഷിക്കുന്നു."),
     "ownership": ("Photographs and words on this page belong to the family.", "ഈ പേജിലെ ചിത്രങ്ങളും വാക്കുകളും കുടുംബത്തിന്റേതാണ്."),
     "rights": ("All rights reserved.", "എല്ലാ അവകാശങ്ങളും നിക്ഷിപ്തം."), "admin_link": ("Admin", "അഡ്മിൻ"),
 }
@@ -251,8 +251,11 @@ def save_section(con, name, data, retries=3):
         try:
             con.execute("BEGIN IMMEDIATE")
             if name == "strings":
+                strings = data.get("strings")
+                if strings is not None and not isinstance(strings, dict):
+                    raise ValueError("Invalid strings data.")
                 over = {}
-                for k, v in (data.get("strings") or {}).items():
+                for k, v in (strings or {}).items():
                     if k in STRINGS and isinstance(v, dict):
                         en, ml = _s(v.get("en"), 400), _s(v.get("ml"), 400)
                         if (en and en != STRINGS[k][0]) or (ml and ml != STRINGS[k][1]):
@@ -344,3 +347,4 @@ def view(site, cfg):
 def register(app):
     from datetime import datetime
     app.jinja_env.globals.update(T=T, L=L, A=A, has=has, M=lambda i: media_map().get(i), year=lambda: datetime.now(UTC).year)
+

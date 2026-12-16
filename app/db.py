@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 from flask import current_app, g
 
@@ -46,6 +46,15 @@ def init_db(path, retention_days=None):
         cols = {r["name"] for r in con.execute("PRAGMA table_info(visitor_logs)").fetchall()}
         if "created_at" not in cols:
             con.execute("ALTER TABLE visitor_logs ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
+        for row in con.execute("SELECT id, timestamp FROM visitor_logs WHERE created_at = ''").fetchall():
+            try:
+                legacy = datetime.strptime(row["timestamp"], "%d %b %Y, %I:%M:%S %p").replace(
+                    tzinfo=timezone(timedelta(hours=5, minutes=30))
+                )
+                created_at = legacy.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except (TypeError, ValueError):
+                created_at = now_iso()
+            con.execute("UPDATE visitor_logs SET created_at=? WHERE id=?", (created_at, row["id"]))
         con.execute("CREATE INDEX IF NOT EXISTS visitor_logs_created ON visitor_logs(created_at)")
         if retention_days is not None:
             prune_visitor_logs(con, retention_days)

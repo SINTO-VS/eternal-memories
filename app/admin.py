@@ -142,10 +142,12 @@ def backup():
     cfg = current_app.config
     audit("downloaded backup")
     db().commit()
-    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as snap:
-        snap_path = snap.name
-    out = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024)  # noqa: SIM115
+    snap_path = None
+    out = None
     try:
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as snap:
+            snap_path = snap.name
+        out = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024)  # noqa: SIM115
         with media.storage_lock:
             src, dst = None, None
             try:
@@ -165,10 +167,11 @@ def backup():
                     if p.is_file() and p.name != ".gitkeep" and not p.name.endswith(".part"):
                         z.write(p, "uploads/" + p.name)
     except BaseException:
-        out.close()
+        if out is not None:
+            out.close()
         raise
     finally:
-        if os.path.exists(snap_path):
+        if snap_path and os.path.exists(snap_path):
             os.unlink(snap_path)
     out.seek(0)
     return send_file(out, mimetype="application/zip", as_attachment=True, download_name=f"memorial-backup-{date.today().isoformat()}.zip")

@@ -51,8 +51,17 @@ def _safe_ref_origin(raw_ref):
     if not raw_ref:
         return ""
     p = urlparse(raw_ref)
-    if p.scheme in ("http", "https") and p.netloc:
-        return f"{p.scheme}://{p.netloc}"[:100]
+    if p.scheme in ("http", "https") and p.hostname:
+        host = p.hostname
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        try:
+            port = p.port
+        except ValueError:
+            return ""
+        default_port = 80 if p.scheme == "http" else 443
+        suffix = f":{port}" if port is not None and port != default_port else ""
+        return f"{p.scheme}://{host}{suffix}"[:100]
     return ""
 
 

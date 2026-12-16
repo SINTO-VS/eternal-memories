@@ -277,7 +277,7 @@
       }));
     };
     q.oninput = draw; draw();
-    return section(s, "Texts and labels", [h("p", { class: "hint", text: "Every button, heading and message on the website. {hours}, {max}, {n} and {name} are filled in automatically; keep them in the text." }), q, box],
+    return section(s, "Texts and labels", [h("p", { class: "hint", text: "Every button, heading and message on the website. {hours}, {max}, {n}, {name} and {days} are filled in automatically; keep them in the text." }), q, box],
       () => ({ strings: Object.fromEntries(STR.map((x) => [x.key, { en: x.en, ml: x.ml }])) }));
   }
   function safety() {
