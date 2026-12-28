@@ -2,6 +2,23 @@
 
 [![CI](https://github.com/SINTO-VS/eternal-memories/actions/workflows/ci.yml/badge.svg)](https://github.com/SINTO-VS/eternal-memories/actions/workflows/ci.yml)
 
+## Screenshots
+
+### Desktop — English
+![Desktop English](docs/screenshots/desktop-home-en.jpg)
+
+### Desktop — Malayalam
+![Desktop Malayalam](docs/screenshots/desktop-home-ml.jpg)
+
+### Mobile
+![Mobile homepage](docs/screenshots/mobile-home-en.jpg)
+
+![Mobile footer](docs/screenshots/mobile-footer-en.jpg)
+
+## Demo
+
+[Watch the site walkthrough](docs/demo/site-walkthrough.mp4)
+
 A mobile-first, bilingual memorial website built with **Python 3.12, Flask, SQLite, and vanilla HTML, CSS, and JavaScript**. It provides a public memorial page, a shared candle wall, a life timeline, a photo gallery, video support, English/Malayalam language switching, and an administrator dashboard for managing memorial content.
 
 The application is designed to be self-hosted. This repository contains the application source code and sample configuration; it does **not** contain the hosted site's private database, uploaded media, or personal memorial content.
