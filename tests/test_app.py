@@ -241,9 +241,9 @@ def test_content_validation(client):
     ghost = "a" * 32
     assert save(client, "identity", {"name": "X", "portrait": ghost}).status_code == 200
     assert client.get("/").get_data(as_text=True).count(ghost) == 0
-    assert save(client, "visit", {"email": "family@example.org", "rest_addr": "12 Church Road, Thrissur"}).status_code == 200
+    assert save(client, "visit", {"email": "family@example.org", "rest_addr": "Example Road, Example City"}).status_code == 200
     html = client.get("/").get_data(as_text=True)
-    assert "mailto:family@example.org" in html and "google.com/maps/search/?api=1&amp;query=12%20Church%20Road" in html
+    assert "mailto:family@example.org" in html and "google.com/maps/search/?api=1&amp;query=Example%20Road" in html
 
 
 def test_empty_sections_hidden_until_filled(client):

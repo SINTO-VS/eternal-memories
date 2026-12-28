@@ -6,8 +6,8 @@
             |  HTTPS (TLS terminated at reverse proxy)
             v
     [Reverse Proxy (Caddy / Nginx / PythonAnywhere)]
-      - Only entry point exposed to the internet
-      - Strips untrusted forwarding headers; adds known hop count (TRUSTED_PROXIES)
+- Only entry point exposed to the internet
+- Strips untrusted forwarding headers; adds known hop count (TRUSTED_PROXIES)
             |  HTTP (loopback / internal only)
             v
     [Flask Application (Single Gunicorn Worker, Threaded)]
@@ -18,23 +18,23 @@
        |-- Admin Routes (/admin/login, /admin/, /admin/save/*, /admin/upload, /admin/backup, /admin/visitors)
        |     * Constant-time username check + Werkzeug password hash + optional durable SQLite TOTP
        |     * Server-side SHA-256 hashed session tokens + HttpOnly/SameSite=Strict/Secure cookie
-       |     * Per-session CSRF token required on all admin POST actions
+       |     * Signed, time-limited form token on login; per-session CSRF token required on authenticated admin POST actions
        |
        |-- SQLite Database (data/memorial.db)
        |     * Parameterized queries throughout
        |     * Explicit BEGIN IMMEDIATE transactions for candle wall, content saves, and TOTP replay state
        |
        +-- Local Upload Directory (uploads/)
-             * Re-encoded WebP images (EXIF/GPS stripped) & signature-checked MP4/WebM videos
-             * Process-wide storage lock coordinating upload quotas, media GC, and consistent ZIP backups
-             * Random UUID filenames served through strict regex allow-list
+- Re-encoded WebP images (EXIF/GPS stripped) & signature-checked MP4/WebM videos
+- Process-wide storage lock coordinating upload quotas, media GC, and consistent ZIP backups
+- Random UUID filenames served through strict regex allow-list
 
 ## 2. Threat Analysis
 
 | Threat | Implemented Controls | Known Limitations / Deployment Dependencies |
 | :--- | :--- | :--- |
 | **Brute-force, Credential Stuffing & OTP Abuse** | Constant-time username comparison (`hmac.compare_digest`), Werkzeug password hashing (`scrypt`/`pbkdf2`), high-entropy production `SECRET_KEY` validation, optional RFC 6238 TOTP with SQLite-persisted replay counter (`totp_state` updated via `BEGIN IMMEDIATE`), OTP consumption deferred until username and password succeed, atomic per-IP sliding-window lockout (`LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES`) with bounded key eviction, and 16 KB login body limit. | Rate-limit counters live in process memory (single-worker architecture) and reset on app restart. Strength of an operator-chosen `ADMIN_PASSWORD_HASH` still depends on operator discipline. |
-| **Session Hijacking & CSRF** | Random 32-byte session tokens stored only as SHA-256 hashes in SQLite; 30-min idle and 12-hour absolute timeouts; `HttpOnly; SameSite=Strict; Secure; Path=/admin` cookie; per-session CSRF token on every admin `POST`; `Sec-Fetch-Site` + scheme/host `Origin` validation on cookie-free `/api/candles`. | A compromised admin browser/device or leaked `.env` file compromises the admin session. |
+| **Session Hijacking & CSRF** | Random 32-byte session tokens stored only as SHA-256 hashes in SQLite; 30-min idle and 12-hour absolute timeouts; `HttpOnly; SameSite=Strict; Secure; Path=/admin` cookie; login uses a signed, time-limited form token while authenticated admin `POST` actions require the per-session CSRF token; the cookie-free `/api/candles` endpoint checks `Sec-Fetch-Site` when available and otherwise validates the scheme and host using `Origin` or `Referer`. | A compromised admin browser/device or leaked `.env` file compromises the admin session. |
 | **Cross-Site Scripting (XSS)** | Jinja2 auto-escaping across all templates (`index.html`, `visitors.html`, `login.html`, `dashboard.html`); `textContent` DOM rendering in `admin.js`; strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'`); no static inline scripts or styles. | Runtime CSP enforcement across all interactive views (including JS style updates and canvas rendering) must be verified in a real browser console. |
 | **Request Flooding & Chunked Body Bypass** | Global `MAX_CONTENT_LENGTH` cap plus strict per-route limits (`4 KB` `/api/candles`, `512 KB` `/admin/save/*`, `16 KB` other non-upload POSTs). Enforces limits against raw WSGI `CONTENT_LENGTH` and reads unknown-length/chunked `wsgi.input` streams up to `limit + 1` bytes before rejecting with `413`. | Reverse proxy should also enforce connection/request timeouts and upstream body caps to mitigate slow-loris attacks. |
 | **SQL Injection & Concurrent Write Races** | Parameterized SQL queries across all modules; `BEGIN IMMEDIATE` transactions in `candles.light()`, `content.save_section()`, and `auth._consume_totp_step()` prevent candle cap bypasses, lost section updates, and concurrent OTP replays. | Single-node SQLite design is scoped for low-to-moderate memorial traffic under one Gunicorn worker (`-w 1 --threads 8`). |
