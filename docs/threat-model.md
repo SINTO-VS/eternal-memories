@@ -2,55 +2,79 @@
 
 ## 1. System Architecture & Trust Boundaries
 
-    [Public Visitor / Admin Browser]
-            |  HTTPS (TLS terminated at reverse proxy)
-            v
-    [Reverse Proxy (Caddy / Nginx / PythonAnywhere)]
-- Only entry point exposed to the internet
-- Strips untrusted forwarding headers; adds known hop count (TRUSTED_PROXIES)
-            |  HTTP (loopback / internal only)
-            v
-    [Flask Application (Single Gunicorn Worker, Threaded)]
-       |-- Public Routes (/, /api/candles, /media/<name>, /robots.txt, /healthz)
-       |     * Cookie-free, strict CSP, same-origin check on POST /api/candles
-       |     * Per-route request body limits (4 KB on candle API), including chunked/unknown-length WSGI streams
-       |
-       |-- Admin Routes (/admin/login, /admin/, /admin/save/*, /admin/upload, /admin/backup, /admin/visitors)
-       |     * Constant-time username check + Werkzeug password hash + optional durable SQLite TOTP
-       |     * Server-side SHA-256 hashed session tokens + HttpOnly/SameSite=Strict/Secure cookie
-       |     * Signed, time-limited form token on login; per-session CSRF token required on authenticated admin POST actions
-       |
-       |-- SQLite Database (data/memorial.db)
-       |     * Parameterized queries throughout
-       |     * Explicit BEGIN IMMEDIATE transactions for candle wall, content saves, and TOTP replay state
-       |
-       +-- Local Upload Directory (uploads/)
-- Re-encoded WebP images (EXIF/GPS stripped) & signature-checked MP4/WebM videos
-- Process-wide storage lock coordinating upload quotas, media GC, and consistent ZIP backups
-- Random UUID filenames served through strict regex allow-list
+```text
+[Public Visitor / Administrator Browser]
+             | HTTPS (TLS terminated at reverse proxy)
+             v
+[Reverse Proxy (Caddy / Nginx / hosting provider)]
+  - Only public entry point
+  - Must strip untrusted forwarding headers
+  - Supplies the configured trusted-proxy hop information
+             | HTTP over loopback / private network
+             v
+[Flask Application — single Gunicorn worker, threaded]
+  |-- Public routes
+  |     Homepage, candle API, media, robots, health check
+  |     Public candle endpoint uses same-origin checks
+  |
+  |-- Administrator routes
+  |     Login/TOTP, content editor, uploads, backups, visitor activity
+  |     Server-side sessions and CSRF protection
+  |
+  |-- SQLite database
+  |     Parameterized queries and explicit transactions
+  |
+  `-- Local upload directory
+        Re-encoded WebP images and signature-checked MP4/WebM videos
+```
 
-## 2. Threat Analysis
+The application is designed for one host and one Gunicorn worker. It is not a distributed or multi-instance deployment. The reverse proxy is the public network boundary; the Flask/Gunicorn port should remain private.
 
-| Threat | Implemented Controls | Known Limitations / Deployment Dependencies |
+## 2. Threat analysis
+
+| Threat | Implemented controls | Known limitations / deployment dependencies |
 | :--- | :--- | :--- |
-| **Brute-force, Credential Stuffing & OTP Abuse** | Constant-time username comparison (`hmac.compare_digest`), Werkzeug password hashing (`scrypt`/`pbkdf2`), high-entropy production `SECRET_KEY` validation, optional RFC 6238 TOTP with SQLite-persisted replay counter (`totp_state` updated via `BEGIN IMMEDIATE`), OTP consumption deferred until username and password succeed, atomic per-IP sliding-window lockout (`LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES`) with bounded key eviction, and 16 KB login body limit. | Rate-limit counters live in process memory (single-worker architecture) and reset on app restart. Strength of an operator-chosen `ADMIN_PASSWORD_HASH` still depends on operator discipline. |
-| **Session Hijacking & CSRF** | Random 32-byte session tokens stored only as SHA-256 hashes in SQLite; 30-min idle and 12-hour absolute timeouts; `HttpOnly; SameSite=Strict; Secure; Path=/admin` cookie; login uses a signed, time-limited form token while authenticated admin `POST` actions require the per-session CSRF token; the cookie-free `/api/candles` endpoint checks `Sec-Fetch-Site` when available and otherwise validates the scheme and host using `Origin` or `Referer`. | A compromised admin browser/device or leaked `.env` file compromises the admin session. |
-| **Cross-Site Scripting (XSS)** | Jinja2 auto-escaping across all templates (`index.html`, `visitors.html`, `login.html`, `dashboard.html`); `textContent` DOM rendering in `admin.js`; strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'`); no static inline scripts or styles. | Runtime CSP enforcement across all interactive views (including JS style updates and canvas rendering) must be verified in a real browser console. |
-| **Request Flooding & Chunked Body Bypass** | Global `MAX_CONTENT_LENGTH` cap plus strict per-route limits (`4 KB` `/api/candles`, `512 KB` `/admin/save/*`, `16 KB` other non-upload POSTs). Enforces limits against raw WSGI `CONTENT_LENGTH` and reads unknown-length/chunked `wsgi.input` streams up to `limit + 1` bytes before rejecting with `413`. | Reverse proxy should also enforce connection/request timeouts and upstream body caps to mitigate slow-loris attacks. |
-| **SQL Injection & Concurrent Write Races** | Parameterized SQL queries across all modules; `BEGIN IMMEDIATE` transactions in `candles.light()`, `content.save_section()`, and `auth._consume_totp_step()` prevent candle cap bypasses, lost section updates, and concurrent OTP replays. | Single-node SQLite design is scoped for low-to-moderate memorial traffic under one Gunicorn worker (`-w 1 --threads 8`). |
-| **Malicious Uploads, Quota Races & Backup Drift** | Allow-listed image formats (JPEG/PNG/WebP), pixel-count check before decoding (`MAX_IMAGE_PIXELS` decompression-bomb guard), full Pillow re-encoding to WebP (removes EXIF/GPS), atomic `.part` writes with DB-failure rollback, and a shared `storage_lock` coordinating `MAX_UPLOAD_TOTAL_MB` quota checks including `.part` files across concurrent image/video uploads, orphan GC, and consistent DB+media ZIP backups. Stale `.part` files older than one hour are removed at startup and during GC; fresh in-flight files remain protected by the same lock. | Videos are admin-only and validated by MP4/WebM header signature and size cap rather than full server-side transcoding. |
-| **IP Spoofing & Visitor Log Flooding** | Visitor logger reads only `request.remote_addr` (never raw `X-Forwarded-For` / `X-Real-IP`); 60-second per-(IP, source) deduplication with a hard 5,000-key ceiling (evicting oldest entries under flood); bot/empty User-Agent filtering; referrer stored as an origin assembled from hostname and safe non-default port, excluding credentials and paths; startup, hourly time-throttled, and admin-view retention pruning (`VISITOR_LOG_RETENTION_DAYS`, 90 days by default) plus 50,000-row cap. Visitors are told that logs contain IP address, User-Agent, browser language, referrer origin, timestamp, and source, and that no third-party analytics or ads are used. | `ProxyFix` trusts the configured hop count (`TRUSTED_PROXIES`). Flask's port must never be exposed directly to the public internet when `TRUSTED_PROXIES > 0`. |
-| **Backup & Repo Data Exposure** | Backup downloads require authenticated admin + CSRF, strip `admin_sessions` from the snapshot, spool large ZIPs to disk (`SpooledTemporaryFile`), and delete temporary `.db` snapshots in `finally`. `.gitignore` excludes `.env`, SQLite databases, `-wal`, `-shm`, and `-journal` rollback files, and `uploads/`. | Backup ZIPs contain visitor logs and family media and must be stored privately off-server. |
+| **Brute-force, credential stuffing, and OTP abuse** | Constant-time username comparison (`hmac.compare_digest`), Werkzeug password hashing, production secret validation, optional RFC 6238 TOTP with replay counter persisted in SQLite, OTP consumption deferred until username/password checks succeed, atomic per-IP login lockout with bounded key eviction, and a small login request-body limit. | Login lockout counters are in process memory and reset on process restart. The current deployment model therefore uses one worker. The strength of an operator-supplied administrator password or password hash remains the operator's responsibility. |
+| **Session theft and CSRF** | Random 32-byte session tokens stored only as SHA-256 hashes in SQLite; 30-minute idle and 12-hour absolute timeouts; `HttpOnly`, `SameSite=Strict`, `Secure`, and `/admin` cookie scope; signed time-limited login form token; per-session CSRF token on authenticated administrator POST actions. The public candle endpoint checks `Sec-Fetch-Site` when present and otherwise validates the scheme and host using `Origin` or `Referer`. | A compromised administrator device/browser or exposed `.env` file can compromise the administrator account or active application. |
+| **Cross-site scripting (XSS)** | Jinja auto-escaping in templates; safe DOM text rendering in administrator JavaScript; restrictive Content Security Policy; no third-party frontend scripts or CDN dependencies. | Content Security Policy behaviour across all real browser interactions should still be checked in a browser console during deployment testing. |
+| **Request flooding and chunked-body bypass** | Global and route-specific request-body limits. The application enforces limits against declared content length and reads unknown-length/chunked WSGI streams only up to the permitted limit plus one byte before rejecting oversized requests. | The reverse proxy should also enforce request-body limits, connection timeouts, and upstream timeouts to reduce slow-request abuse. |
+| **SQL injection and concurrent write races** | Parameterized SQL throughout the application. Explicit `BEGIN IMMEDIATE` transactions protect candle creation, content saves, and TOTP replay-state consumption from relevant concurrent-write races. | SQLite is scoped to a single host and a single Gunicorn worker. It is not intended as a horizontally scaled multi-instance database. |
+| **Malicious image uploads and storage exhaustion** | JPEG/PNG/WebP allow-list; image pixel-count checks; full Pillow re-encoding to WebP; EXIF/GPS metadata removal through re-encoding; upload-size and total-storage quotas; temporary-file writes; cleanup after failed database operations; orphan cleanup; storage coordination across quota checks, garbage collection, and backups. | The application does not provide general-purpose antivirus scanning. Video uploads are administrator-only and checked by signature and size, not fully transcoded or decoded server-side. The Pillow advisory described in Section 5 must also be considered. |
+| **IP spoofing and visitor-log flooding** | Visitor logging uses `request.remote_addr`, not raw `X-Forwarded-For` or `X-Real-IP`; short-window deduplication; bounded deduplication state; bot/empty User-Agent filtering; referrer origin only; retention pruning and a 50,000-row cap. The visitor notice explains the categories of information recorded. | `ProxyFix` trusts the configured `TRUSTED_PROXIES` hop count. The reverse proxy must strip untrusted forwarding headers, and Flask must not be directly internet-accessible when proxy trust is enabled. |
+| **Backup and repository data exposure** | Backup download requires administrator authentication and CSRF protection; active `admin_sessions` are removed from the backup database; temporary database snapshots are cleaned up; `.gitignore` excludes `.env`, SQLite database/journal files, and uploaded media. | Backup ZIPs still contain visitor logs and family media. Store them privately and restrict filesystem and cloud-storage permissions. |
 
-## 3. Intentional Non-Goals (Scope Discipline)
+## 3. Intentional non-goals
 
-To keep the attack surface small and maintainable for a single-administrator memorial site, the following enterprise components are intentionally excluded:
+The project intentionally avoids components that are not required by its single-host memorial-site scope:
 
-- **No external database or cache server (PostgreSQL / Redis):** Single-worker SQLite with `BEGIN IMMEDIATE` and process-wide locking satisfies the concurrency and durability needs without extra network services or credential surfaces.
-- **No server-side video transcoding or antivirus daemon:** Uploads are strictly authenticated admin actions; enforcing magic-byte signatures, size/total quotas, and `nosniff` serving avoids heavy FFmpeg/ClamAV attack surfaces.
-- **No frontend build chain or third-party CDN assets:** Self-hosted fonts and vanilla JS/CSS eliminate supply-chain risks and enable a strict `'self'`-only CSP, with progressive enhancement fallback when JavaScript is disabled.
+- **No external database or cache service:** SQLite with explicit transactions is used for the current single-worker deployment model.
+- **No distributed task queue or multi-worker orchestration:** The application does not claim to support horizontally scaled workers.
+- **No server-side video transcoding or antivirus daemon:** Video uploads are administrator-only and validated by format signature and size; this is a documented limitation, not equivalent to transcoding or malware scanning.
+- **No frontend framework, build chain, or third-party CDN:** Vanilla JavaScript/CSS and locally hosted assets keep the frontend small and compatible with a restrictive same-origin policy.
 
-## 4. Verification Status
+## 4. Verification status
 
-- **Automated (59 pytest cases + CI static checks):** Authentication, durable SQLite TOTP replay across restarts & wrong-password OTP preservation, Base32 config validation and minimum secret length, atomic rate limiting & eviction, CSRF, XSS escaping, CSP headers & no inline HTML styles, strict `APP_ENV`, `SECRET_KEY` entropy & numeric config bounds, fixed/malformed and chunked/unknown-length request body limits, upload validation, decompression-bomb guard, `.part` quota and stale cleanup, concurrent image/video storage quota & DB rollback, malformed strings validation, concurrent section saves, backup/GC consistency & failure cleanup plus end-to-end ZIP restore, candle FIFO retirement & expiry boundaries, legacy visitor schema migration & pruning, sanitized `ProxyFix` visitor logging, dedup hard cap, startup & hourly time-throttled pruning, and no-JS progressive enhancement markup/CSS.
-- **Manual / Runtime Checks (perform before public launch):** Live browser console CSP check (desktop & mobile), keyboard/screen-reader walkthrough, no-JS certificate deck visual check, Lighthouse accessibility audit, reverse-proxy header stripping verification, and HTTPS/header check (SSL Labs / SecurityHeaders).
+### Automated checks
+
+The current repository test suite contains 59 pytest cases. GitHub Actions runs Ruff, Bandit, `pip-audit`, and pytest coverage checks.
+
+The test suite covers authentication, durable TOTP replay protection, configuration validation, atomic rate limiting, CSRF, XSS escaping, security headers, request-body limits including chunked/unknown-length bodies, upload validation and rollback, temporary-file cleanup, quota accounting, concurrent content saves, candle FIFO retirement and expiry, visitor-log migration and pruning, backup consistency and restoration, and progressive-enhancement behaviour.
+
+Static checks and automated tests reduce regression risk; they do not prove the absence of vulnerabilities.
+
+### Manual checks before a public deployment
+
+- Check browser-console output for Content Security Policy violations on desktop and mobile.
+- Complete keyboard-only and screen-reader walkthroughs of public and administrator views.
+- Verify the no-JavaScript fallback for content that claims progressive enhancement.
+- Check reverse-proxy forwarding-header behaviour and the configured `TRUSTED_PROXIES` value.
+- Verify HTTPS and response headers in the deployed environment.
+- Perform a backup restore test using a copy of the production data, not the only backup.
+
+## 5. Known dependency advisory: Pillow / CVE-2026-137940
+
+The current dependency pin is `Pillow==13.0.0`. The GitHub advisory **GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940** identifies Pillow versions through 13.0.0 as affected and currently lists no patched version. The issue is in `ImageMath` integer division/modulo when a mode-`I` image contains a specific value and the operation uses a divisor of `-1`. See the [GitHub security advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
+
+The current application's image-upload path accepts JPEG, PNG, and WebP, rejects TIFF uploads, and does not call `ImageMath`. This means the advisory's described trigger is not exposed through the normal application image-upload flow as currently implemented. It does **not** make the installed Pillow package unaffected or remove the need to upgrade when an official patched release is available.
+
+The CI workflow temporarily ignores only `CVE-2026-137940` during `pip-audit`. The ignore must be removed after an officially patched Pillow release is available, the dependency is upgraded, and the advisory is rechecked. Other dependency findings must remain visible and must not be suppressed with a broad ignore.

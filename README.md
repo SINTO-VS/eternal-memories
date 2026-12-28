@@ -2,70 +2,98 @@
 
 [![CI](https://github.com/SINTO-VS/eternal-memories/actions/workflows/ci.yml/badge.svg)](https://github.com/SINTO-VS/eternal-memories/actions/workflows/ci.yml)
 
-A mobile-first bilingual memorial web application built with Python, Flask, SQLite, and vanilla HTML/CSS/JavaScript. It includes a shared server-backed candle wall, a life timeline with stacked photo/certificate decks, a masonry photo gallery, video support, native English and Malayalam switching (`EN / മലയാളം`), and a password/TOTP-protected administrator dashboard where every text, photo, video, label, and section can be edited without touching code.
+A mobile-first, bilingual memorial website built with **Python 3.12, Flask, SQLite, and vanilla HTML, CSS, and JavaScript**. It provides a public memorial page, a shared candle wall, a life timeline, a photo gallery, video support, English/Malayalam language switching, and an administrator dashboard for managing memorial content.
 
-No advertising, no visitor cookies, and no external CDN or third-party scripts (all fonts are bundled locally).
+The application is designed to be self-hosted. This repository contains the application source code and sample configuration; it does **not** contain the hosted site's private database, uploaded media, or personal memorial content.
 
-Eternal Memories is intended for families who want a small, self-hosted place to remember a loved one. This repository contains the application source and sample configuration; it does not include the hosted site's private content or data.
+Public pages do not set visitor-tracking cookies. The administrator area uses an authenticated session cookie. The application does not include advertising, third-party analytics, external CDNs, or third-party frontend scripts. Fonts and frontend assets are hosted locally.
 
-### Features
+## Features
 
-- Bilingual public memorial page (English and Malayalam) with family-editable stories, timeline, gallery, and video.
-- Shared candle wall with configurable limits, lifetime, and rate limiting.
-- Admin dashboard with authentication, optional TOTP, CSRF protection, media uploads, visitor activity, and ZIP backups.
-- Local fonts and static assets; no third-party analytics, advertising, or CDN dependencies.
+- **Bilingual public page:** English and Malayalam language switching (`EN / മലയാളം`).
+- **Memorial content:** Biography, chapters, family information, life timeline, photographs, and video.
+- **Shared candle wall:** Server-backed candles stored in SQLite, with configurable limits, expiry, and per-IP cooldowns.
+- **Administrator dashboard:** Password-protected content management with optional TOTP two-factor authentication.
+- **Media management:** Image and video uploads with format checks, size limits, storage quotas, and cleanup.
+- **Visitor activity:** A private administrator view of limited visitor-log records, with retention and row caps.
+- **Backups:** Downloadable ZIP backup containing the SQLite database and uploaded media; active admin sessions are excluded from the database snapshot.
+- **Accessibility:** Keyboard support, skip link, reduced-motion support, and progressive enhancement for key content.
+- **Self-hosted frontend:** Vanilla JavaScript and CSS, locally bundled fonts, and no frontend build system.
 
-### Technology
+## Technology
 
-Python 3.12, Flask, SQLite, Pillow, Gunicorn, and vanilla HTML, CSS, and JavaScript.
+| Area | Technology |
+| :--- | :--- |
+| Runtime | Python 3.12 |
+| Web framework | Flask |
+| Database | SQLite |
+| Image processing | Pillow |
+| Production server | Gunicorn |
+| Frontend | HTML, CSS, vanilla JavaScript, SVG |
+| Automated tests | pytest, pytest-cov |
+| Static checks | Ruff, Bandit, pip-audit |
 
-## 1. Architecture Overview
+## Architecture overview
 
 ```text
 Browser (Public / Admin)
-   │  HTTPS
-   ▼
-Reverse Proxy (Caddy / Nginx / PythonAnywhere)
-   │  Internal HTTP (ProxyFix hop count via TRUSTED_PROXIES)
-   ▼
-Flask App (Single Gunicorn Worker, Threaded)
-   ├── Public Blueprint  ──► Homepage, /api/candles, /media/<name>, /healthz
-   ├── Admin Blueprint   ──► Auth/TOTP, Content Editor, Uploads, ZIP Backup, /admin/visitors
-   ├── SQLite            ──► data/memorial.db (BEGIN IMMEDIATE transactions)
-   └── Local Storage     ──► uploads/ (WebP images, MP4/WebM videos, total size quota)
+        | HTTPS
+        v
+Reverse Proxy (Caddy / Nginx / hosting provider)
+        | Internal HTTP
+        v
+Flask Application (single Gunicorn worker, threaded)
+   |-- Public routes
+   |     Homepage, candle API, media, health check
+   |
+   |-- Admin routes
+   |     Login/TOTP, content editor, media uploads, backups, visitor activity
+   |
+   |-- SQLite
+   |     Settings, media metadata, candles, admin sessions, audit and visitor logs
+   |
+   `-- Local storage
+         Uploaded images and videos
 ```
 
-For full trust-boundary analysis and security trade-offs, see [`docs/threat-model.md`](docs/threat-model.md).
+The deployment model is intentionally a **single-node SQLite application**. The documented production configuration uses one Gunicorn worker with multiple threads. This matches the application's process-local login lockout and candle cooldown implementation.
 
-## 2. Local Setup
+For trust boundaries, threats, controls, and deployment dependencies, see [`docs/threat-model.md`](docs/threat-model.md).
 
-Clone the repository and enter its directory:
+## Local setup
+
+### Requirements
+
+- Python 3.12.
+- `pip`.
+- Git, or an archive utility if downloading the source ZIP.
+- A local directory where the application can create its SQLite database and uploaded-media files.
+
+### 1. Get the source
 
 ```bash
 git clone https://github.com/SINTO-VS/eternal-memories.git
 cd eternal-memories
 ```
 
-Alternatively, choose **Code → Download ZIP** on GitHub, extract the archive, and open a terminal in the extracted `eternal-memories` folder. The source ZIP intentionally omits the production `.env`, SQLite database, uploaded media and family photographs, and local Python virtual environment. These files are private or machine-specific; a downloaded copy is a clean local instance and does not contain the hosted site's content.
+You can also select **Code → Download ZIP** on GitHub and extract the archive. The source repository intentionally excludes the production `.env` file, SQLite database files, uploaded media, personal memorial content, and local virtual environments. A fresh clone or source ZIP is therefore a clean application instance, not a copy of the hosted site's content.
 
-### Requirements
-
-- Python 3.12 and `pip`.
-- Git for cloning, or an archive utility for the GitHub source ZIP.
-- A local folder writable by the app for its SQLite database and uploads.
-
-Install the production/server dependencies from `requirements.txt`. On Windows, use `py` in place of `python` if needed.
+### 2. Create a virtual environment and install dependencies
 
 #### Windows PowerShell
 
-```bash
+```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-If PowerShell blocks activation, use `.\.venv\Scripts\python.exe` directly, for example `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` or `.\.venv\Scripts\python.exe run.py`.
+If PowerShell prevents virtual-environment activation, call the interpreter directly:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
 #### Linux and macOS
 
@@ -76,133 +104,234 @@ python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit your local `.env` and set at least:
+### 3. Configure the local environment
 
-| Setting | Description |
+Open `.env` and configure at least the following values:
+
+| Variable | Purpose |
 | :--- | :--- |
-| `APP_ENV` | `development` locally, `production` on a live server (`development`, `production`, or `testing` only) |
-| `SECRET_KEY` | Random string from `python -c "import secrets; print(secrets.token_hex(32))"` (minimum 32 chars in production) |
-| `ADMIN_USERNAME` | Administrator login username (minimum 3 chars) |
-| `ADMIN_PASSWORD` | Administrator password (minimum 12 chars, or use `ADMIN_PASSWORD_HASH`) |
+| `APP_ENV` | Use `development` for local work and `production` for a live deployment. |
+| `SECRET_KEY` | A unique, random application secret. Use at least 32 characters in production. |
+| `ADMIN_USERNAME` | Administrator login name. |
+| `ADMIN_PASSWORD` | Administrator password, at least 12 characters in production; alternatively configure `ADMIN_PASSWORD_HASH`. |
 
-Run locally:
+Generate a random secret with:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Do not commit `.env`, share it, or paste its contents into public issue reports. `.env.example` is a template; it is not a production secret file.
+
+### 4. Run the application
 
 ```bash
 python run.py
 ```
 
-Open `http://127.0.0.1:5000` for the public memorial page and `http://127.0.0.1:5000/admin/` for the administrator dashboard.
+Open these local addresses:
 
-SQLite tables (`settings`, `media`, `candles`, `admin_sessions`, `audit`, `visitor_logs`) are created automatically on startup via `app/db.py`. Older `visitor_logs` tables are migrated by parsing their legacy IST timestamps into UTC retention timestamps; unparseable timestamps are assigned the current time so retention still applies. In `production` mode, the app fails closed on invalid `APP_ENV`, out-of-range numeric settings, malformed `ADMIN_PASSWORD_HASH`, invalid non-empty Base32 `ADMIN_TOTP_SECRET`, short/placeholder secrets or passwords, and enforces `Secure` session cookies.
+- Public page: `http://127.0.0.1:5000/`
+- Administrator login: `http://127.0.0.1:5000/admin/`
 
-## 3. Administrator Dashboard (`/admin/`)
+The application initializes its SQLite tables on startup. The database is stored at `data/memorial.db` by default, and uploaded files are stored in `uploads/` by default. Both locations can be changed through environment configuration.
 
-Every section saves atomically inside a SQLite `BEGIN IMMEDIATE` transaction and enforces matching list limits on both frontend and backend (8 chapters, 20 family members, 40 timeline events, 30 photos per event, 60 gallery photos).
+In production mode, startup validation rejects invalid environment values, short or placeholder secrets/passwords, malformed password hashes, and invalid non-empty TOTP secrets. Configure the production environment before deployment rather than relying on development defaults. The application validates the production `SECRET_KEY`; it does not automatically measure the strength of an operator-supplied administrator password hash.
 
-| Section | Managed Data |
+## Administrator dashboard
+
+The administrator dashboard is available under `/admin/`. It allows the site operator to manage the memorial without editing application source code.
+
+| Dashboard area | Managed content |
 | :--- | :--- |
-| Memorial details | Name, dates, quote, Bible verse and reference (EN + ML), portrait photo |
+| Memorial details | Name, dates, quote, Bible verse and reference, and portrait |
 | Biography and chapters | Main biography and expandable chapter cards |
-| Family | Relationship, name, photo, display order |
-| Life timeline | Year/date, title, description, single photo or multi-image stacked certificate deck |
-| Photographs and video | Batch photo uploads, captions, order, and one MP4/WebM video |
-| Visit, remember and contact | Resting place & address (generates Google Maps link), service details, anniversary note, family `mailto:` address |
-| Candle | Optional background photo and active candle moderation |
-| Sections and order | Show, hide, and reorder sections (empty sections hide automatically) |
-| Texts and labels | Every UI label, dock title, and status message in English and Malayalam |
-| Backup and activity | Full ZIP backup (DB + uploads), recent admin audit log, and Visitor Activity Sheet (`/admin/visitors`) |
+| Family | Relationship, name, photograph, and display order |
+| Life timeline | Dates, titles, descriptions, single images, and stacked image/certificate decks |
+| Gallery and video | Photo uploads, captions, ordering, and one MP4/WebM video |
+| Visit and contact | Resting-place information, map link, service details, anniversary note, and family contact address |
+| Candle settings | Optional candle-wall background and candle moderation |
+| Sections and order | Show, hide, and reorder page sections |
+| Texts and labels | English and Malayalam interface text and labels |
+| Backup and activity | ZIP backup, administrator audit activity, and visitor activity |
 
-### Optional Login Hardening
-* **Authenticator 2FA (TOTP):** Run `python scripts/totp_setup.py`, add `ADMIN_TOTP_SECRET=...` to `.env`, and add the secret to your authenticator app.
-* **Password hash in `.env`:** Run `python scripts/make_hash.py` and set `ADMIN_PASSWORD_HASH=` instead of plain-text `ADMIN_PASSWORD=`.
+The current application enforces list limits in both frontend and backend code. These include up to 8 chapters, 20 family members, 40 timeline events, 30 images per timeline event, and 60 gallery photos.
 
-## 4. Shared Candle Wall
-* Stored server-side in SQLite with `BEGIN IMMEDIATE` transactions; every visitor sees the same wall on load or after lighting a candle (not WebSocket real-time push).
-* Configurable defaults: **30 active candles**, **72 hours lifetime**, oldest retired first (`MAX_ACTIVE_CANDLES`, `CANDLE_LIFETIME_HOURS`).
-* Rate limit: one candle per **source IP** every 3 minutes (`CANDLE_COOLDOWN_MINUTES`), tracked via an atomic in-memory sliding window using a per-process salted HMAC (people sharing the same Wi-Fi/NAT share a rate-limit bucket).
-* Visitor names are optional plain text (max 50 chars, control characters stripped). Expired candles are retired and deleted automatically one day after expiry.
+### Optional administrator hardening
 
-## 5. Visitor Activity Sheet (`/admin/visitors`)
-* Public homepage visits are logged privately for the family administrator to compare `QR-tagged visit` entries (`/?source=qr`) against direct links.
-* Visitor logs store the client IP from `request.remote_addr`, browser User-Agent, primary browser language, referrer origin only (credentials, paths, query strings, and fragments are stripped), visit timestamp (IST display plus UTC retention timestamp), and source (QR-tagged or direct). Logs are automatically pruned after `VISITOR_LOG_RETENTION_DAYS` (90 days by default). There are no third-party analytics or ads.
-* Protections: empty and known bot User-Agents are skipped; repeat visits from the same `(IP, source)` are deduplicated for 60 seconds; records are pruned by age (`VISITOR_LOG_RETENTION_DAYS`, default 90 days) and capped at 50,000 rows.
-* **Proxy safety:** Raw `X-Forwarded-For` and `X-Real-IP` headers are never trusted directly. Set `TRUSTED_PROXIES` to the exact number of trusted reverse proxies directly in front of Flask, and never expose Flask's port directly to the public internet when `TRUSTED_PROXIES > 0`.
-
-## 6. Deployment & Backups
-
-The same `requirements.txt` installs the production server dependencies, including Gunicorn. Configure production values in `.env` before starting the server.
-
-Run a single threaded Gunicorn worker behind a reverse proxy with HTTPS:
+**Enable authenticator-based TOTP:**
 
 ```bash
-pip install -r requirements.txt
+python scripts/totp_setup.py
+```
+
+Add the generated Base32 secret to `.env` as `ADMIN_TOTP_SECRET`, then configure the same secret in a compatible authenticator application. Treat the secret like a password.
+
+**Use a password hash instead of a plaintext environment value:**
+
+```bash
+python scripts/make_hash.py
+```
+
+Set the resulting value as `ADMIN_PASSWORD_HASH` in `.env` and remove or leave unset `ADMIN_PASSWORD`. Protect the `.env` file and any backups that contain it; the application backup does not need to contain `.env`.
+
+## Shared candle wall
+
+- Candle records are stored in SQLite, so visitors see the same wall when the page is refreshed or a candle is added.
+- Writes use explicit SQLite transactions to enforce the active-candle limit under concurrent requests.
+- Default configuration: 30 active candles, 72-hour lifetime, and a 3-minute per-IP cooldown.
+- The oldest active candle is retired first when the configured limit is reached.
+- Names are optional plain text, limited to 50 characters, and control characters are removed.
+- Expired candles are retired and deleted automatically one day after expiry.
+- Cooldown state is held in process memory. It resets when the application process restarts, and visitors sharing the same public IP address may share a cooldown bucket.
+
+Relevant environment variables:
+
+```dotenv
+MAX_ACTIVE_CANDLES=30
+CANDLE_LIFETIME_HOURS=72
+CANDLE_COOLDOWN_MINUTES=3
+```
+
+## Visitor activity and privacy
+
+The administrator can view a limited visitor activity log. It is intended to help distinguish visits through a QR-tagged link (`/?source=qr`) from direct visits; it is not an advertising or analytics system.
+
+The log may contain:
+
+- Client IP address as seen by Flask (`request.remote_addr`).
+- Browser User-Agent.
+- Primary browser language.
+- Referrer origin only; credentials, paths, query strings, and fragments are removed.
+- Visit timestamp and visit source (QR-tagged or direct).
+
+Known/empty bot User-Agents are skipped. Repeat visits from the same IP and source are deduplicated for 60 seconds. Records are pruned according to `VISITOR_LOG_RETENTION_DAYS` (90 days by default) and the table is capped at 50,000 rows.
+
+**Deployment privacy responsibility:** The site operator should make the visitor-log collection clear to visitors and choose a retention period appropriate for the deployment. Backups also contain visitor logs and uploaded media, so backup ZIP files must be stored privately.
+
+### Reverse-proxy IP configuration
+
+The application uses Flask's `request.remote_addr` and does not directly trust raw `X-Forwarded-For` or `X-Real-IP` values. Configure `TRUSTED_PROXIES` to the exact number of trusted reverse-proxy hops in front of Flask. The proxy must strip untrusted forwarding headers and provide the expected forwarding information. Do not expose the Flask application port directly to the public internet when `TRUSTED_PROXIES` is greater than zero.
+
+## Deployment
+
+The production dependencies include Gunicorn. A typical deployment places the application behind a reverse proxy that terminates HTTPS and forwards requests to Gunicorn over a private interface.
+
+Example Gunicorn command:
+
+```bash
 gunicorn -w 1 --threads 8 -b 127.0.0.1:8000 run:app
 ```
 
-Example `Caddyfile`:
+Example Caddy configuration:
 
 ```caddy
 your-domain.example {
     reverse_proxy 127.0.0.1:8000
-    request_body { max_size 70MB }
+    request_body {
+        max_size 70MB
+    }
 }
 ```
 
-* Set `APP_ENV=production`, configure the exact `TRUSTED_PROXIES` hop count, and run `chmod 600 .env`.
-* Use **one worker** (`-w 1`): login lockouts and candle cooldowns live in process memory. TOTP replay protection is persisted in SQLite and remains effective across app restarts.
-* **Backups:** Go to **Admin → Backup and activity → Download backup** to export a ZIP (`memorial.db` with `admin_sessions` stripped, plus `uploads/`). Treat backup ZIPs as sensitive administrative data because they include visitor logs and family media. To restore, stop the app, replace `data/memorial.db` and `uploads/`, and restart.
+Production checklist:
 
-## 7. Security Controls & Honest Limitations
+1. Set `APP_ENV=production`.
+2. Generate and configure a unique `SECRET_KEY` and strong administrator credentials.
+3. Set `TRUSTED_PROXIES` to the correct proxy-hop count.
+4. Terminate HTTPS at a correctly configured reverse proxy.
+5. Keep the Flask/Gunicorn port private; do not expose it directly to the internet.
+6. Restrict access to `.env`, `data/`, `uploads/`, and backup files at the operating-system level.
+7. Use one Gunicorn worker (`-w 1`) with the current process-local rate-limit design.
+8. Test backup restoration before relying on backups for recovery.
 
-### Implemented
-* **Auth & sessions:** Constant-time username check, Werkzeug password hashing, optional RFC 6238 TOTP with replay counters persisted transactionally in SQLite, atomic per-IP lockout with bounded key eviction, SHA-256 hashed server-side sessions in SQLite (30-min idle / 12-hour absolute), `HttpOnly; SameSite=Strict; Secure; Path=/admin` cookies. Production startup checks that `SECRET_KEY` has high entropy and at least 32 characters.
-* - **CSRF, origin & body limits:** Per-session CSRF tokens on authenticated admin `POST` routes; `/api/candles` checks `Sec-Fetch-Site: same-origin` when supplied, otherwise validates the scheme and host from `Origin` or `Referer`; per-route body size limits (4 KB on `/api/candles`, 16 KB on login/misc, 512 KB on content saves). Limits also cover chunked or unknown-length WSGI request bodies.verification on `/api/candles`; per-route body size limits (4 KB on `/api/candles`, 16 KB on login/misc, 512 KB on content saves). Limits also cover chunked or unknown-length WSGI request bodies.
-* **Headers, CSP & encoding:** Strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'`), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, COOP/CORP, `Cache-Control: no-store` on `/admin` and `/api`, HSTS over HTTPS; Jinja2 auto-escaping and `textContent` DOM rendering.
-* **Upload hardening:** JPEG/PNG/WebP allow-list, explicit pixel-count decompression-bomb check before decoding, full Pillow re-encoding to WebP (strips EXIF/GPS), atomic temp-file writes with DB-failure rollback, total upload storage quota (`MAX_UPLOAD_TOTAL_MB`, including incomplete `.part` files), and orphan-file cleanup. Stale `.part` files older than one hour are removed at startup and during media GC; fresh in-flight files are retained. A shared `storage_lock` coordinates quota checks, media garbage collection, and consistent ZIP backups.
-* **Accessibility & progressive enhancement:** Skip-to-main-content link, accessible lightbox dialog title with focus trap, `inert`/`tabindex` management on hidden certificate cards, `prefers-reduced-motion` support, and visible content even if JavaScript fails to load. Certificate decks render as a grid without JavaScript; scripting adds the interactive deck controls.
+### Backups and restoration
 
-### Known Limitations
-* Production startup checks estimate `SECRET_KEY` entropy and block short, repetitive, or low-entropy values; they do not validate the entropy of administrator passwords. The strength of a supplied `ADMIN_PASSWORD_HASH` still depends on operator discipline.
-* Login lockout counters and candle cooldowns are in memory and reset on process restart (single-worker model). TOTP replay counters are stored durably in SQLite.
-* Admin-only video uploads are validated by MP4/WebM header signature and size cap rather than full server-side transcoding.
-* DDoS mitigation, TLS termination, OS patching, and infrastructure access logs depend on the hosting provider.
-* Automated tests verify backend and template security regressions; this project has not undergone an independent third-party penetration test.
+Use **Admin → Backup and activity → Download backup** to download the ZIP snapshot. It contains the SQLite database snapshot and uploaded media. The `admin_sessions` table is removed from the backup database. Visitor logs and personal media remain in the backup, so treat the ZIP as sensitive data.
 
-## 8. Running Tests
+To restore a backup:
 
-Install the development and test dependencies. `requirements-dev.txt` includes `-r requirements.txt`, so this installs both runtime and development requirements; then run the checks:
+1. Stop the application.
+2. Keep a separate copy of the current `data/` and `uploads/` directories before replacing anything.
+3. Restore the database file to the configured database location.
+4. Restore the media files to the configured upload directory.
+5. Start the application and verify the public page and administrator dashboard.
+
+The deployment operator is responsible for keeping backups off-server, limiting access to them, and periodically testing restoration.
+
+## Security controls
+
+The following controls are implemented in the current source. They are not a claim that the application has undergone an independent security certification or penetration test.
+
+- **Authentication and sessions:** Constant-time username comparison, Werkzeug password hashing, optional RFC 6238 TOTP with replay state persisted in SQLite, atomic login lockout, and random server-side session tokens stored as SHA-256 hashes. Sessions have a 30-minute idle timeout and a 12-hour absolute timeout. Administrator cookies use `HttpOnly`, `SameSite=Strict`, `Secure`, and `Path=/admin` attributes.
+- **CSRF and request origin:** Authenticated administrator POST actions require per-session CSRF tokens. The public candle endpoint checks `Sec-Fetch-Site` when present and otherwise validates the scheme and host using `Origin` or `Referer`.
+- **Request-size limits:** Route-specific request body limits are applied, including handling for chunked or unknown-length WSGI request bodies.
+- **SQL safety:** Database operations use parameterized SQL. Explicit `BEGIN IMMEDIATE` transactions protect selected concurrent updates, including candle creation, content saves, and TOTP replay-state consumption.
+- **Browser protections:** Content Security Policy, `X-Content-Type-Options: nosniff`, frame restrictions, referrer and permissions policies, and other response headers are configured by the application.
+- **Template and DOM safety:** Jinja auto-escaping is used in templates, and admin-side dynamic text is rendered through safe DOM text APIs rather than HTML-string insertion.
+- **Image uploads:** JPEG, PNG, and WebP are allow-listed. Image dimensions/pixel count are checked, images are re-encoded to WebP, and metadata such as EXIF/GPS is not retained in the re-encoded output.
+- **Upload storage:** Upload size and total-storage quotas, temporary-file handling, database-failure cleanup, orphan cleanup, and shared storage coordination are implemented.
+- **Backups:** Backup downloads require administrator authentication and CSRF protection. The database snapshot excludes active admin sessions.
+- **Accessibility and progressive enhancement:** Skip navigation, keyboard-accessible interactions, reduced-motion handling, and non-JavaScript fallbacks are included for supported content.
+
+## Known limitations and deployment responsibilities
+
+- **Single-worker deployment:** Login lockout and candle cooldown state are process-local and reset after a process restart. The documented deployment therefore uses one Gunicorn worker. This is not a multi-instance/distributed rate-limiting design.
+- **Video processing:** Admin video uploads are checked using file signatures and size limits; the application does not perform full server-side video transcoding.
+- **Infrastructure:** TLS termination, operating-system patching, firewall rules, reverse-proxy hardening, denial-of-service protection, filesystem permissions, and infrastructure log retention depend on the hosting environment and operator.
+- **Independent assessment:** Automated tests and static checks are useful regression controls, but this project has not undergone an independent third-party penetration test.
+- **Backup sensitivity:** Backup files include visitor-log data and family media. They must be protected like private application data.
+
+### Temporary Pillow advisory exception
+
+The pinned dependency `Pillow==13.0.0` is currently affected by the GitHub advisory for **CVE-2026-137940**. The advisory describes a denial-of-service condition in Pillow's `ImageMath` integer divide/modulo operations when particular data from a mode-`I` image is processed, and currently lists no patched version. See the [GitHub security advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
+
+The current application upload path accepts JPEG, PNG, and WebP images, rejects TIFF uploads, re-encodes accepted images, and does not call Pillow `ImageMath`. This reduces exposure through the application's normal image-upload path; it does **not** mean the installed Pillow dependency is vulnerability-free.
+
+CI temporarily passes `--ignore-vuln CVE-2026-137940` to `pip-audit` so that this one disclosed advisory does not hide other dependency findings. The exception must be removed after an officially patched Pillow release is available, the dependency is upgraded, and the advisory has been rechecked. Do not add broad vulnerability ignores to make CI pass.
+
+## Development and tests
+
+Install the development requirements. `requirements-dev.txt` includes `-r requirements.txt`, so it installs both runtime and development dependencies:
 
 ```bash
 python -m pip install -r requirements-dev.txt
+```
+
+Run the same checks locally:
+
+```bash
 ruff check app tests
-bandit -r app -ll -q
-pip-audit -r requirements.txt
-pip-audit -r requirements-dev.txt
+bandit -r app -ll
+pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
+pip-audit -r requirements-dev.txt --ignore-vuln CVE-2026-137940
 pytest -q --cov=app --cov-report=term-missing
 ```
 
-The test suite contains **59 pytest cases** (also executed automatically via GitHub Actions on push/PR). CI runs `ruff`, `bandit`, `pip-audit` for runtime and development requirements, and pytest with coverage. Coverage includes authentication, durable TOTP replay and Base32 validation, minimum TOTP secret length, atomic rate limiting, CSRF, XSS escaping, security headers, config and `SECRET_KEY` validation, fixed and chunked/unknown-length request body limits, upload validation and rollback, stale `.part` cleanup and quota accounting, concurrent section saves, candle FIFO retirement and expiry, legacy visitor-log migration and pruning, sanitized visitor logging, backup/GC consistency, end-to-end backup restore, and no-JavaScript certificate grid rendering.
+The current test suite contains **59 pytest cases**. GitHub Actions runs linting, Bandit, dependency auditing, and pytest coverage checks on pushes to `main` and pull requests targeting `main`.
 
-## 9. Project Structure
+The tests cover areas including authentication, TOTP replay protection, configuration validation, rate limiting, CSRF, template escaping, security headers, request-size limits, media validation, upload rollback and cleanup, concurrent content updates, candle expiry/retirement, visitor-log migration and pruning, backup consistency/restoration, and progressive-enhancement markup.
+
+## Repository structure
 
 ```text
-.github/workflows/ci.yml  GitHub Actions CI (ruff, bandit, pip-audit, pytest coverage; 59 cases)
-app/                      Flask application (config, auth, db, candles, media, content, routes)
-app/templates/            Public memorial page, admin login/dashboard/visitors, and error page
-app/static/               CSS, vanilla JS, SVG favicon, and locally bundled WOFF2 fonts
-docs/threat-model.md      Architecture, trust boundaries, and threat model
-scripts/                  Helper scripts (make_hash.py, totp_setup.py)
-tests/                    Automated pytest suite (59 cases)
-data/                     SQLite database directory (memorial.db is git-ignored)
-uploads/                  Uploaded media directory (media files are git-ignored)
-.env.example              Environment configuration template (never commit .env)
-LICENSE                   MIT License
-pytest.ini                Pytest configuration
-requirements.txt          Production dependencies
-requirements-dev.txt      Development and testing dependencies
+.github/workflows/ci.yml  GitHub Actions CI workflow
+app/                      Flask application modules
+app/templates/            Public, admin, visitor, and error templates
+app/static/               CSS, vanilla JavaScript, SVG, and local fonts
+docs/threat-model.md      Trust boundaries, threats, controls, limitations
+scripts/                  Password-hash and TOTP setup helpers
+tests/                    Automated pytest suite
+data/                     SQLite database directory (database files are ignored by Git)
+uploads/                  Uploaded-media directory (media files are ignored by Git)
+.env.example              Sample environment configuration
+.gitignore                Local secrets, database, uploads, and generated files exclusions
+LICENSE                   Root MIT license
+requirements.txt          Runtime dependencies
+requirements-dev.txt      Development and test dependencies
 run.py                    Application entry point
 ```
 
 ## License
 
-The application is released under the [MIT License](LICENSE). Bundled third-party fonts retain their own licenses in the corresponding files under `app/static/fonts/`; those assets are not covered solely by the root MIT license. Review the applicable font license before redistributing those files.
+The application source is released under the [MIT License](LICENSE). Bundled third-party fonts retain their own licenses in the corresponding files under `app/static/fonts/`. Those font assets are not covered solely by the root MIT license; review their individual license files before redistributing them.

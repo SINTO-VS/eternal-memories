@@ -25,18 +25,23 @@ jobs:
       - name: Install dependencies and security tools
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          python -m pip install -r requirements-dev.txt
 
       - name: Lint with Ruff
         run: ruff check app tests
 
-      - name: Static security scan (Bandit, medium/high)
+      - name: Static security scan (Bandit)
         run: bandit -r app -ll
 
-      # Temporary ignore: CVE-2026-137940 (Pillow ImageMath SIGFPE) has no PyPI fix yet
-      # and this app does not use ImageMath or TIFF. Remove once Pillow 13.1.0 is released.
+      # Temporary exception for CVE-2026-137940:
+      # The current upload path rejects TIFF and the application does not use ImageMath.
+      # This is not a claim that the installed Pillow version is vulnerability-free.
+      # Remove the exception only after an officially patched Pillow release is available,
+      # the dependency is upgraded, and the upstream advisory is rechecked.
       - name: Dependency vulnerability audit (pip-audit)
-        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
+        run: |
+          pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
+          pip-audit -r requirements-dev.txt --ignore-vuln CVE-2026-137940
 
       - name: Run automated test suite
         run: pytest -q --cov=app --cov-report=term-missing
